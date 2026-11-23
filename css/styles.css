@@ -545,6 +545,12 @@ button {
   border-radius: 16px 16px 0 0;
   padding: 20px;
   padding-bottom: calc(20px + var(--safe-bottom));
+  /* Nunca más alta que la pantalla: si el contenido es largo, la ventana se
+     desplaza por dentro (antes los botones quedaban fuera de la pantalla). */
+  max-height: 92vh;
+  max-height: 92dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 @media (min-width: 480px) {
@@ -692,6 +698,25 @@ button {
   padding-left: 18px;
   font-size: 13px;
   color: var(--color-text-muted);
+}
+
+/* Resumen del informe automático: la lista puede tener decenas de carpetas;
+   se desplaza sola y los botones de abajo siempre quedan a la vista. */
+.ai-avance-multi .ai-avance-substitutions {
+  max-height: 38vh;
+  max-height: 38dvh;
+  overflow-y: auto;
+  margin-top: 0;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+.ai-avance-multi .modal-actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--color-surface);
+  padding-top: 10px;
 }
 
 .ai-avance-multi .ai-avance-multi-list {

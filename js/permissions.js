@@ -26,6 +26,8 @@ export const APP_MODULES = [
   // Permiso propio y separado de Control a propósito: es información
   // sensible (plata del contrato) — no todo el que ve Control (ej. el ITO
   // en terreno) debería ver esto también.
+  // Reuniones: grabar reuniones de la obra (Teams/Meet/Zoom o presenciales), transcribir y armar la minuta.
+  { id: 'reuniones', title: 'Reuniones', desc: 'Grabar reuniones de obra, transcribirlas y armar la minuta' },
   { id: 'costos', title: 'Costos', desc: 'Presupuesto, modificaciones, facturación y reembolsos' },
   // RDI también permiso propio, pero por otra razón: no es plata, es que
   // puede tener sentido dárselo a alguien en terreno (quien redacta el RDI)

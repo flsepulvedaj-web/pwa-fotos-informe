@@ -34,6 +34,8 @@ import { renderTasacionHomeView } from './views/tasacionHomeView.js';
 import { renderTasacionEstudioView } from './views/tasacionEstudioView.js';
 import { renderQcHomeView } from './views/qcHomeView.js';
 import { renderQcProjectView } from './views/qcProjectView.js';
+import { renderReunionesView, renderReunionView } from './views/reunionesView.js';
+import { onGrabacion, estadoGrabacion, formatoDuracion } from './reunionGrabadora.js';
 
 const appEl = document.getElementById('app');
 
@@ -75,6 +77,33 @@ async function refreshUploadPill() {
   }
 }
 onSyncChange(refreshUploadPill);
+
+// Aviso flotante mientras se graba una reunión: se ve en cualquier pantalla de la
+// app (la grabación sigue aunque se cambie de pantalla) y lleva de vuelta a ella.
+const recPill = document.createElement('button');
+recPill.type = 'button';
+recPill.className = 'rec-pill';
+recPill.hidden = true;
+document.body.appendChild(recPill);
+let recTimer = null;
+function refreshRecPill() {
+  const g = estadoGrabacion();
+  const enLaReunion = g && location.hash.startsWith(`#/control/obra/${g.obraId}/reuniones/${g.reunionId}`);
+  if (!g || enLaReunion) {
+    recPill.hidden = true;
+  } else {
+    recPill.hidden = false;
+    recPill.textContent = `🔴 Grabando reunión · ${formatoDuracion(g.transcurridoMs)}`;
+  }
+  if (g && !recTimer) recTimer = setInterval(refreshRecPill, 1000);
+  if (!g && recTimer) { clearInterval(recTimer); recTimer = null; }
+}
+recPill.addEventListener('click', () => {
+  const g = estadoGrabacion();
+  if (g) navigate(`/control/obra/${g.obraId}/reuniones/${g.reunionId}`);
+});
+onGrabacion(refreshRecPill);
+window.addEventListener('hashchange', refreshRecPill);
 refreshUploadPill();
 setInterval(refreshUploadPill, 5000);
 
@@ -104,6 +133,8 @@ registerRoute('/protocolos/instancia/:id', ({ id }) => renderProtocolFormView(nu
 
 // Módulo Control (programación, checklist diario, SSMA, actas, KPI).
 registerRoute('/calidad', () => renderQcHomeView(nuevaVista()));
+registerRoute('/control/obra/:obraId/reuniones', ({ obraId }) => renderReunionesView(nuevaVista(), obraId));
+registerRoute('/control/obra/:obraId/reuniones/:id', ({ obraId, id }) => renderReunionView(nuevaVista(), obraId, id));
 registerRoute('/control/obra/:obraId/calidad', ({ obraId }) => renderQcHomeView(nuevaVista(), obraId));
 registerRoute('/calidad/proyecto/:id', ({ id }) => renderQcProjectView(nuevaVista(), id));
 registerRoute('/control', () => renderControlHomeView(nuevaVista()));

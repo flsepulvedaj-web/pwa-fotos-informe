@@ -66,6 +66,7 @@ export async function renderControlObraView(container, obraId) {
     // Control de calidad de proyectos (revisión de diseños y trabajo de
     // terceros): permiso propio, como Costos y RDI.
     ...(allowedModules.includes('calidad') ? [{ id: 'calidad', icon: '📐', title: 'Control de calidad', desc: 'Plan de calidad, entregas y observaciones de proyectos revisados', ready: true }] : []),
+    ...(allowedModules.includes('reuniones') ? [{ id: 'reuniones', icon: '🎙️', title: 'Reuniones', desc: 'Grabar la reunión (Teams, Meet, Zoom o presencial) y armar la minuta', ready: true }] : []),
   ];
 
   async function loadData() {
@@ -192,6 +193,8 @@ export async function renderControlObraView(container, obraId) {
           navigate(`/informe-semanal/obra/${obraId}`);
         } else if (section === 'calidad') {
           navigate(`/control/obra/${obraId}/calidad`);
+        } else if (section === 'reuniones') {
+          navigate(`/control/obra/${obraId}/reuniones`);
         }
         // Las demás secciones todavía no tienen vista — no hacen nada al
         // tocarlas (quedan visibles para mostrar el mapa completo del módulo).

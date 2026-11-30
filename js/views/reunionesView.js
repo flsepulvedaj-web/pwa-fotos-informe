@@ -1,0 +1,314 @@
+import { getObra, updateObra, createReunion, getReunionesByObra, getReunion, updateReunion, getReunionPartes } from '../db.js';
+import { getSignedInEmail, openFolderPicker, isSignedIn } from '../googleDrive.js';
+import { modulesForEmail, getCachedPermissions } from '../permissions.js';
+import { uploadObrasIndex } from '../obraSync.js';
+import { navigate } from '../router.js';
+import { promptDialog, toast, escapeHTML, confirmDialog } from '../utils.js';
+import { iniciarGrabacion, detenerGrabacion, estadoGrabacion, nivelesGrabacion, onGrabacion, formatoDuracion } from '../reunionGrabadora.js';
+import { subirPendientesEnFondo } from '../reunionSync.js';
+
+const MODALIDADES = ['Teams', 'Meet', 'Zoom', 'Presencial', 'Otra'];
+const hoyISO = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const fechaLinda = (iso) => (iso ? iso.split('-').reverse().join('-') : '');
+
+async function conAcceso(container, obraId) {
+  const email = await getSignedInEmail();
+  const allowed = modulesForEmail(email, getCachedPermissions());
+  if (allowed.includes('reuniones')) return email;
+  container.innerHTML = `
+    <header class="app-header"><button class="icon-btn" id="btn-back">←</button><span class="header-title">Reuniones</span></header>
+    <main class="view-content"><div class="empty-state"><p>No tienes acceso a Reuniones.</p><p>Pídele acceso a Pancho.</p></div></main>`;
+  container.querySelector('#btn-back').addEventListener('click', () => navigate(`/control/obra/${obraId}`));
+  return null;
+}
+
+/** Lista de reuniones de una obra. */
+export async function renderReunionesView(container, obraId) {
+  const obra = await getObra(obraId);
+  if (!obra) return navigate('/control');
+  if (!(await conAcceso(container, obraId))) return;
+  const reuniones = await getReunionesByObra(obraId);
+  const enCurso = estadoGrabacion();
+  const partesPorReunion = await Promise.all(reuniones.map((r) => getReunionPartes(r.id)));
+
+  container.innerHTML = `
+    <header class="app-header">
+      <button class="icon-btn" id="btn-back" title="Volver">←</button>
+      <span class="header-title">Reuniones · ${escapeHTML(obra.name)}</span>
+    </header>
+    <main class="view-content">
+      <section class="qc-card">
+        ${obra.reunionesDriveFolderId
+          ? `<p class="qc-hint">📁 Las grabaciones se guardan en Drive, en <strong>${escapeHTML(obra.reunionesDriveFolderName || 'la carpeta vinculada')}</strong>. <button type="button" class="link-btn" id="btn-link">Cambiar</button></p>`
+          : `<p class="modal-message">Elige la carpeta de Drive donde se guardarán las grabaciones de las reuniones de esta obra. Te recomiendo una que solo vean quienes deben verla.</p>
+             <button type="button" class="btn btn-secondary" id="btn-link">📁 Vincular carpeta de Drive</button>`}
+      </section>
+      ${reuniones.length ? `<section class="qc-project-list">${reuniones.map((r, i) => {
+        const partes = partesPorReunion[i];
+        const enDrive = partes.filter((p) => p.driveFileId).length;
+        const grabandoEsta = enCurso?.reunionId === r.id;
+        const estado = grabandoEsta ? '🔴 Grabando ahora' : r.estado === 'grabada' ? `✅ Grabada · ${formatoDuracion(r.duracionMs)}` : r.estado === 'grabando' ? '⚠️ Grabación interrumpida' : 'Sin grabar';
+        return `
+          <button type="button" class="qc-project-card" data-reunion="${r.id}">
+            <span class="qc-project-name">${escapeHTML(r.titulo)}</span>
+            <span class="qc-project-meta">${escapeHTML([fechaLinda(r.fecha), r.modalidad].filter(Boolean).join(' · '))}</span>
+            <span class="qc-project-meta">${estado}${partes.length ? ` · ${enDrive} de ${partes.length} parte(s) en Drive` : ''}</span>
+          </button>`;
+      }).join('')}</section>` : `<div class="empty-state"><p>Todavía no hay reuniones.</p><p>Toca ➕ para crear una y grabarla.</p></div>`}
+    </main>
+    <div class="fab-row"><button class="fab fab-primary" id="btn-new" title="Nueva reunión">➕</button></div>
+  `;
+
+  container.querySelector('#btn-back').addEventListener('click', () => navigate(`/control/obra/${obraId}`));
+  container.querySelectorAll('[data-reunion]').forEach((b) => b.addEventListener('click', () => navigate(`/control/obra/${obraId}/reuniones/${b.dataset.reunion}`)));
+  container.querySelector('#btn-link').addEventListener('click', async () => {
+    try {
+      const picked = await openFolderPicker();
+      if (!picked) return;
+      await updateObra(obraId, { reunionesDriveFolderId: picked.id, reunionesDriveFolderName: picked.name });
+      uploadObrasIndex();
+      toast(`Carpeta vinculada: "${picked.name}".`);
+      renderReunionesView(container, obraId);
+    } catch (err) {
+      console.error(err);
+      toast('No se pudo conectar con Google Drive.');
+    }
+  });
+  container.querySelector('#btn-new').addEventListener('click', async () => {
+    const r = await promptDialog({
+      title: 'Nueva reunión',
+      fields: [
+        { name: 'titulo', label: 'Nombre de la reunión', placeholder: 'Ej: Reunión semanal BID - PM - A&E', maxlength: 150 },
+        { name: 'fecha', label: 'Fecha', type: 'date', value: hoyISO() },
+        { name: 'modalidad', label: 'Modalidad', type: 'select', value: 'Teams', options: MODALIDADES.map((m) => ({ value: m, label: m })) },
+        { name: 'convoca', label: 'Convoca', placeholder: 'Ej: LEN (Jéssica Ruiz)', maxlength: 120 },
+      ],
+      confirmLabel: 'Crear',
+    });
+    if (!r?.titulo) return;
+    const reunion = await createReunion({ obraId, titulo: r.titulo.trim(), fecha: r.fecha || hoyISO(), modalidad: r.modalidad, convoca: (r.convoca || '').trim() });
+    navigate(`/control/obra/${obraId}/reuniones/${reunion.id}`);
+  });
+}
+
+/** Una reunión: consentimiento, grabación, partes guardadas y reproducción. */
+export async function renderReunionView(container, obraId, reunionId) {
+  const obra = await getObra(obraId);
+  const email = await conAcceso(container, obraId);
+  if (!email) return;
+  let reunion = await getReunion(reunionId);
+  if (!obra || !reunion) return navigate(`/control/obra/${obraId}/reuniones`);
+
+  let partes = await getReunionPartes(reunionId);
+  let reproductorUrls = [];
+  let pintadoGrabando = false;
+
+  async function recargar() {
+    reunion = await getReunion(reunionId);
+    partes = await getReunionPartes(reunionId);
+  }
+
+  function bloqueConsentimiento() {
+    return `
+      <section class="qc-card">
+        <h3>Antes de grabar</h3>
+        <label class="reu-consent">
+          <input type="checkbox" id="chk-consent" />
+          <span>Pregunté a todos los asistentes y <strong>estuvieron de acuerdo</strong> con que la reunión se grabe y se transcriba.</span>
+        </label>
+        <div class="reu-modos">
+          <button type="button" class="btn btn-primary" id="btn-grabar-pc" disabled>🎙️ Grabar reunión del PC (Teams, Meet, Zoom)</button>
+          <button type="button" class="btn btn-secondary" id="btn-grabar-micro" disabled>🎤 Grabar solo con el micrófono (presencial)</button>
+        </div>
+        <details class="reu-ayuda">
+          <summary>¿Cómo escucha la reunión de Teams?</summary>
+          <ol>
+            <li>Únete a la reunión en Teams como siempre.</li>
+            <li>Aquí toca <strong>Grabar reunión del PC</strong>. Chrome te mostrará una ventana para compartir.</li>
+            <li>Elige la pestaña <strong>"Toda la pantalla"</strong>, toca tu pantalla y activa abajo <strong>"Compartir también el audio del sistema"</strong>. Luego <strong>Compartir</strong>.</li>
+            <li>Listo: se graban las voces de Teams y tu micrófono. Nadie de la reunión ve tu pantalla; es solo entre Chrome y Vizor.</li>
+            <li>No cierres la barrita de Chrome que dice "Compartiendo" hasta terminar.</li>
+          </ol>
+          <p class="qc-hint">Si abres Teams en el navegador, elige esa <strong>pestaña</strong> y activa "Compartir audio de la pestaña".</p>
+        </details>
+      </section>`;
+  }
+
+  function bloqueGrabando(g) {
+    return `
+      <section class="qc-card reu-grabando">
+        <p class="reu-rec">🔴 Grabando <span id="reu-tiempo">${formatoDuracion(g.transcurridoMs)}</span></p>
+        <div class="reu-niveles">
+          <label>🎤 Tu micrófono <span class="reu-barra"><span id="nivel-mic"></span></span></label>
+          ${g.conAudioSistema ? '<label>🖥️ Audio de la reunión <span class="reu-barra"><span id="nivel-sis"></span></span></label>' : '<p class="qc-hint">Solo micrófono.</p>'}
+        </div>
+        ${g.avisos.map((a) => `<p class="qc-hint qc-warn">⚠️ ${escapeHTML(a)}</p>`).join('')}
+        <p class="qc-hint">Puedes cambiar de pantalla en Vizor: sigue grabando. Cada 2 minutos se guarda una parte y se sube a Drive.</p>
+        <button type="button" class="btn btn-primary reu-stop" id="btn-terminar">⏹ Terminar grabación</button>
+      </section>`;
+  }
+
+  function bloquePartes() {
+    if (!partes.length) return '';
+    const enDrive = partes.filter((p) => p.driveFileId).length;
+    return `
+      <section class="qc-card">
+        <h3>Grabación</h3>
+        <p class="qc-hint">${partes.length} parte(s) · ${formatoDuracion(partes.reduce((s, p) => s + (p.duracionMs || 0), 0))} · ${enDrive === partes.length ? '☁️ todo en Drive' : `☁️ ${enDrive} de ${partes.length} en Drive`}</p>
+        <audio id="reu-audio" controls preload="none" class="reu-audio"></audio>
+        <p class="qc-hint" id="reu-parte-actual"></p>
+        ${enDrive < partes.length ? `<button type="button" class="btn btn-secondary" id="btn-subir">☁️ Subir a Drive ahora</button>` : ''}
+        ${!obra.reunionesDriveFolderId ? '<p class="qc-hint qc-warn">Falta vincular la carpeta de Drive de las reuniones (en la lista de reuniones de la obra). Mientras, todo queda guardado en este aparato.</p>' : ''}
+      </section>`;
+  }
+
+  function paint() {
+    reproductorUrls.forEach((u) => URL.revokeObjectURL(u));
+    reproductorUrls = [];
+    const g = estadoGrabacion();
+    const grabandoEsta = g?.reunionId === reunionId;
+    const otraGrabando = g && !grabandoEsta;
+    pintadoGrabando = grabandoEsta;
+    const interrumpida = reunion.estado === 'grabando' && !grabandoEsta;
+
+    container.innerHTML = `
+      <header class="app-header">
+        <button class="icon-btn" id="btn-back" title="Volver">←</button>
+        <span class="header-title">${escapeHTML(reunion.titulo)}</span>
+      </header>
+      <main class="view-content">
+        <section class="qc-card">
+          <dl class="qc-meta">
+            <dt>Fecha</dt><dd>${escapeHTML(fechaLinda(reunion.fecha))}</dd>
+            ${reunion.modalidad ? `<dt>Modalidad</dt><dd>${escapeHTML(reunion.modalidad)}</dd>` : ''}
+            ${reunion.convoca ? `<dt>Convoca</dt><dd>${escapeHTML(reunion.convoca)}</dd>` : ''}
+            ${reunion.consentimiento ? `<dt>Consentimiento</dt><dd>✅ Confirmado por ${escapeHTML(reunion.consentimiento.confirmadoPor || '')} el ${escapeHTML(new Date(reunion.consentimiento.fechaHora).toLocaleString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}</dd>` : ''}
+          </dl>
+        </section>
+        ${otraGrabando ? `<section class="qc-card"><p class="qc-hint qc-warn">Hay otra reunión grabándose ("${escapeHTML(g.titulo)}"). Termínala antes de grabar esta.</p></section>` : ''}
+        ${interrumpida ? `<section class="qc-card"><p class="modal-message">⚠️ La grabación se interrumpió (se cerró la app o el computador). Lo grabado hasta ahí quedó guardado: ${partes.length} parte(s).</p>
+          <button type="button" class="btn btn-secondary" id="btn-cerrar-interrumpida">Marcar como terminada</button></section>` : ''}
+        ${grabandoEsta ? bloqueGrabando(g) : otraGrabando ? '' : reunion.estado === 'grabada' || interrumpida
+          ? `${bloqueConsentimiento().replace('<h3>Antes de grabar</h3>', '<h3>¿Grabar otra parte?</h3>')}`
+          : bloqueConsentimiento()}
+        ${bloquePartes()}
+        <section class="qc-card"><p class="qc-hint">🧾 Próximamente: transcripción y minuta en el formato de LEN.</p></section>
+      </main>`;
+
+    container.querySelector('#btn-back').addEventListener('click', () => navigate(`/control/obra/${obraId}/reuniones`));
+    bind();
+  }
+
+  function bind() {
+    const chk = container.querySelector('#chk-consent');
+    const botones = [container.querySelector('#btn-grabar-pc'), container.querySelector('#btn-grabar-micro')].filter(Boolean);
+    chk?.addEventListener('change', () => botones.forEach((b) => { b.disabled = !chk.checked; }));
+    container.querySelector('#btn-grabar-pc')?.addEventListener('click', () => empezar('pc'));
+    container.querySelector('#btn-grabar-micro')?.addEventListener('click', () => empezar('micro'));
+    container.querySelector('#btn-terminar')?.addEventListener('click', terminar);
+    container.querySelector('#btn-subir')?.addEventListener('click', async () => {
+      toast('Subiendo a Drive…');
+      const r = await subirPendientesEnFondo(reunionId);
+      await recargar();
+      toast(r?.motivo === 'sin-carpeta' ? 'Falta vincular la carpeta de Drive de las reuniones.' : r?.motivo === 'sin-sesion' ? 'Inicia sesión con Google para subir.' : r?.error ? 'No se pudo subir. Revisa la conexión.' : '☁️ Listo.');
+      paint();
+    });
+    container.querySelector('#btn-cerrar-interrumpida')?.addEventListener('click', async () => {
+      await updateReunion(reunionId, { estado: 'grabada' });
+      await recargar();
+      paint();
+    });
+    prepararReproductor();
+    if (pintadoGrabando) animarNiveles();
+  }
+
+  function prepararReproductor() {
+    const audio = container.querySelector('#reu-audio');
+    if (!audio || !partes.length) return;
+    reproductorUrls = partes.map((p) => URL.createObjectURL(p.blob));
+    let i = 0;
+    const rotulo = container.querySelector('#reu-parte-actual');
+    const cargar = (k) => {
+      i = k;
+      audio.src = reproductorUrls[i];
+      if (rotulo) rotulo.textContent = partes.length > 1 ? `Parte ${i + 1} de ${partes.length} (sigue sola a la siguiente)` : '';
+    };
+    cargar(0);
+    audio.addEventListener('ended', () => {
+      if (i + 1 < reproductorUrls.length) {
+        cargar(i + 1);
+        audio.play().catch(() => {});
+      }
+    });
+  }
+
+  function animarNiveles() {
+    const paso = () => {
+      if (!container.isConnected || !estadoGrabacion()) return;
+      const g = estadoGrabacion();
+      const n = nivelesGrabacion();
+      const tiempo = container.querySelector('#reu-tiempo');
+      if (tiempo) tiempo.textContent = formatoDuracion(g.transcurridoMs);
+      const mic = container.querySelector('#nivel-mic');
+      const sis = container.querySelector('#nivel-sis');
+      if (mic) mic.style.width = `${Math.round(n.mic * 100)}%`;
+      if (sis) sis.style.width = `${Math.round(n.sistema * 100)}%`;
+      requestAnimationFrame(paso);
+    };
+    requestAnimationFrame(paso);
+  }
+
+  async function empezar(modo) {
+    if (!container.querySelector('#chk-consent')?.checked) {
+      toast('Primero marca que todos estuvieron de acuerdo con grabar.');
+      return;
+    }
+    await updateReunion(reunionId, { consentimiento: { confirmadoPor: email, fechaHora: new Date().toISOString() } });
+    await recargar();
+    let r = await iniciarGrabacion(reunion, { modo });
+    if (!r.ok && r.motivo === 'sin-audio-sistema') {
+      const soloMic = await confirmDialog(`${r.mensaje}\n\n¿Grabar igual, pero solo con tu micrófono? (Si prefieres reintentar, toca Cancelar y vuelve a tocar Grabar.)`, 'Solo micrófono');
+      if (soloMic) r = await iniciarGrabacion(reunion, { modo, soloMicrofono: true });
+      else return;
+    }
+    if (!r.ok) {
+      toast(r.mensaje);
+      return;
+    }
+    await recargar();
+    paint();
+  }
+
+  async function terminar() {
+    if (!(await confirmDialog('¿Terminar la grabación de esta reunión?', 'Terminar'))) return;
+    await detenerGrabacion();
+    await recargar();
+    toast('Grabación terminada. Subiendo a Drive…');
+    paint();
+    const r = await subirPendientesEnFondo(reunionId);
+    await recargar();
+    if (container.isConnected) {
+      paint();
+      if (r?.motivo === 'sin-carpeta') toast('Falta vincular la carpeta de Drive de las reuniones: la grabación quedó en este aparato.');
+    }
+  }
+
+  // Si cambia el estado de la grabación (se guarda una parte, se deja de compartir…), se repinta.
+  const quitar = onGrabacion(async () => {
+    if (!container.isConnected) return quitar();
+    const g = estadoGrabacion();
+    await recargar();
+    if (!container.isConnected) return quitar();
+    // Mientras graba, solo se repinta si cambió algo importante (no en cada parte, para no cortar la animación).
+    if (!(g?.reunionId === reunionId) || !pintadoGrabando || g.avisos.length) paint();
+  });
+
+  paint();
+  // Al abrir: sube lo que haya quedado pendiente de antes (sin bloquear).
+  if (partes.some((p) => !p.driveFileId) && isSignedIn() && obra.reunionesDriveFolderId && !estadoGrabacion()) {
+    subirPendientesEnFondo(reunionId).then(async () => { await recargar(); if (container.isConnected && !estadoGrabacion()) paint(); });
+  }
+}

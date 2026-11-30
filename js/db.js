@@ -1,7 +1,7 @@
 import { uuid } from './utils.js';
 
 const DB_NAME = 'fotos-informe-db';
-const DB_VERSION = 12;
+const DB_VERSION = 13;
 
 // IndexedDB no permite `null`/`undefined` como clave de índice: los registros
 // con ese valor simplemente no se indexan. Usamos '' como id de la carpeta
@@ -189,6 +189,18 @@ function openDB() {
         const qcRecords = db.createObjectStore('qcRecords', { keyPath: 'key' });
         qcRecords.createIndex('by_projectId', 'projectId', { unique: false });
         qcRecords.createIndex('by_table', 'table', { unique: false });
+      }
+
+      // Módulo Reuniones (v13): cada reunión de una obra y los pedazos de su
+      // grabación (se graba en partes de ~2 minutos: si algo falla, se pierde a
+      // lo más la parte en curso, y cada parte se sube a Drive apenas se cierra).
+      if (!db.objectStoreNames.contains('reuniones')) {
+        const reuniones = db.createObjectStore('reuniones', { keyPath: 'id' });
+        reuniones.createIndex('by_obraId', 'obraId', { unique: false });
+      }
+      if (!db.objectStoreNames.contains('reunionPartes')) {
+        const partes = db.createObjectStore('reunionPartes', { keyPath: 'id' });
+        partes.createIndex('by_reunionId', 'reunionId', { unique: false });
       }
     };
 
@@ -1557,4 +1569,74 @@ export async function qcCommitEvent(event) {
 export async function qcGetAllEventIds() {
   const store = await tx('qcEvents', 'readonly');
   return wrap(store.getAllKeys());
+}
+
+
+// ---------- Reuniones ----------
+
+export async function createReunion({ obraId, titulo, fecha, modalidad = '', convoca = '' }) {
+  const store = await tx('reuniones', 'readwrite');
+  const now = Date.now();
+  const reunion = {
+    id: uuid(),
+    obraId,
+    titulo,
+    fecha, // 'AAAA-MM-DD'
+    modalidad,
+    convoca,
+    // 'nueva' → 'grabando' → 'grabada'
+    estado: 'nueva',
+    consentimiento: null, // { confirmadoPor, fechaHora }
+    inicio: null,
+    fin: null,
+    duracionMs: 0,
+    driveFolderId: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await wrap(store.add(reunion));
+  return reunion;
+}
+
+export async function getReunion(id) {
+  const store = await tx('reuniones', 'readonly');
+  return wrap(store.get(id));
+}
+
+export async function getReunionesByObra(obraId) {
+  const store = await tx('reuniones', 'readonly');
+  const results = await wrap(store.index('by_obraId').getAll(obraId));
+  return results.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || b.createdAt - a.createdAt);
+}
+
+export async function updateReunion(id, changes) {
+  const store = await tx('reuniones', 'readwrite');
+  const reunion = await wrap(store.get(id));
+  if (!reunion) return null;
+  Object.assign(reunion, changes, { updatedAt: Date.now() });
+  await wrap(store.put(reunion));
+  return reunion;
+}
+
+/** Guarda una parte de la grabación (`n` = 1, 2, 3…). Id fijo: no se duplica si se guarda dos veces. */
+export async function addReunionParte({ reunionId, n, blob, mimeType, duracionMs }) {
+  const store = await tx('reunionPartes', 'readwrite');
+  const parte = { id: `${reunionId}:${String(n).padStart(4, '0')}`, reunionId, n, blob, mimeType, duracionMs, driveFileId: null, createdAt: Date.now() };
+  await wrap(store.put(parte));
+  return parte;
+}
+
+export async function getReunionPartes(reunionId) {
+  const store = await tx('reunionPartes', 'readonly');
+  const results = await wrap(store.index('by_reunionId').getAll(reunionId));
+  return results.sort((a, b) => a.n - b.n);
+}
+
+export async function updateReunionParte(id, changes) {
+  const store = await tx('reunionPartes', 'readwrite');
+  const parte = await wrap(store.get(id));
+  if (!parte) return null;
+  Object.assign(parte, changes);
+  await wrap(store.put(parte));
+  return parte;
 }

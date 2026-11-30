@@ -22,7 +22,7 @@ function u32(view, o) {
 }
 
 /** Saca un archivo del zip. Devuelve un Uint8Array o null si no está. */
-async function zipReadEntry(buffer, wantedName) {
+export async function zipReadEntry(buffer, wantedName) {
   const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
 

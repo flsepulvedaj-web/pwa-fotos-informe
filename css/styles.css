@@ -3570,6 +3570,8 @@ button {
 .reu-barra span { display: block; height: 100%; width: 0; background: #16a34a; transition: width 0.1s linear; }
 .reu-stop { width: 100%; background: #dc2626; border-color: #dc2626; }
 .reu-mute { width: 100%; margin-top: 10px; }
+.reu-subida { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--border, #e5e7eb); }
+.reu-subida .btn { width: 100%; }
 .reu-mute-on { background: #dc2626; border-color: #dc2626; color: #fff; font-weight: 700; }
 #btn-flotante { width: 100%; margin-bottom: 8px; }
 .reu-audio { width: 100%; margin: 6px 0; }

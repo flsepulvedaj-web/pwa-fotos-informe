@@ -7,6 +7,7 @@ import { promptDialog, toast, escapeHTML, confirmDialog } from '../utils.js';
 import { iniciarGrabacion, detenerGrabacion, estadoGrabacion, nivelesGrabacion, onGrabacion, formatoDuracion, silenciarMicrofono } from '../reunionGrabadora.js';
 import { abrirControlFlotante, flotanteDisponible } from '../reunionFlotante.js';
 import { subirPendientesEnFondo, asegurarCarpetaObra, subirTranscripcion } from '../reunionSync.js';
+import { leerTranscripcionArchivo, hablantesDe } from '../reunionTranscripcionSubida.js';
 import { estadoTranscriptor, activarTranscriptor, transcriptorVistoAntes, transcribirReunion, esperarTranscripcion, transcripcionComoTexto, buscarInstaladorTranscriptor, DESCARGA_TRANSCRIPTOR } from '../reunionTranscriptor.js';
 
 // Reuniones cuya transcripción ya se está esperando en esta sesión (para no esperar dos veces).
@@ -271,22 +272,67 @@ export async function renderReunionView(container, obraId, reunionId) {
     });
   }
 
+  // Botón "Subir una transcripción" (ej. la de Teams), debajo de lo que muestre el bloque.
+  function agregarSubida(caja) {
+    if (!caja || caja.hidden || progresoActual || reunion.transcripcionEnCurso) return;
+    const hay = !!reunion.transcripcion;
+    const div = document.createElement('div');
+    div.className = 'reu-subida';
+    div.innerHTML = `
+      <button type="button" class="btn ${!partes.length && !hay ? 'btn-primary' : 'btn-secondary'}" id="btn-subir-trans">📄 ${hay ? 'Reemplazar por otra transcripción (archivo)' : 'Subir una transcripción (la de Teams u otra)'}</button>
+      <input type="file" id="in-trans" accept=".docx,.vtt,.srt,.txt" hidden>
+      <p class="qc-hint">Sirve la que descargas de Teams (.docx o .vtt) o un .txt. La de Teams trae quién dijo qué.</p>`;
+    caja.appendChild(div);
+    const input = div.querySelector('#in-trans');
+    div.querySelector('#btn-subir-trans').addEventListener('click', () => input.click());
+    input.addEventListener('change', async () => {
+      const archivo = input.files?.[0];
+      input.value = '';
+      if (!archivo) return;
+      let t;
+      try {
+        t = await leerTranscripcionArchivo(archivo);
+      } catch (err) {
+        console.error(err);
+        toast(err.message || 'No se pudo leer el archivo.');
+        return;
+      }
+      const quienes = hablantesDe(t);
+      const resumen = `"${archivo.name}": ${t.segmentos.length} intervenciones${quienes.length ? ` de ${quienes.length} persona(s) (${quienes.slice(0, 6).join(' · ')}${quienes.length > 6 ? '…' : ''})` : ''}`;
+      if (hay && !(await confirmDialog(`¿Reemplazar la transcripción actual por ${resumen}`, 'Reemplazar'))) return;
+      await updateReunion(reunionId, { transcripcion: t });
+      await recargar();
+      toast(`Transcripción cargada: ${resumen}`);
+      if (isSignedIn()) subirTranscripcion(reunionId).catch((err) => console.error('No se pudo guardar la transcripción en Drive:', err));
+      pintarTranscripcion();
+    });
+  }
+
   async function pintarTranscripcion() {
+    await pintarTranscripcionBloque();
+    agregarSubida(container.querySelector('#reu-transcripcion'));
+  }
+
+  async function pintarTranscripcionBloque() {
     const caja = container.querySelector('#reu-transcripcion');
     if (!caja) return;
     const g = estadoGrabacion();
-    if (!partes.length || g?.reunionId === reunionId) {
+    if (g?.reunionId === reunionId) {
       caja.hidden = true;
       return;
     }
     caja.hidden = false;
+    if (!partes.length && !reunion.transcripcion) {
+      caja.innerHTML = '<h3>📝 Transcripción</h3><p class="qc-hint">Esta reunión no tiene grabación en Vizor. Si tienes la transcripción (por ejemplo, la que hace Teams), súbela aquí y con ella se arma la minuta.</p>';
+      return;
+    }
 
     if (reunion.transcripcion) {
       const t = reunion.transcripcion;
-      const minutos = Math.max(1, Math.round((t.duracionSeg || reunion.duracionMs / 1000) / 60));
+      const minutos = Math.max(1, Math.round((t.duracionSeg || (reunion.duracionMs || 0) / 1000) / 60));
       caja.innerHTML = `
         <h3>📝 Transcripción</h3>
-        <p class="qc-hint">✅ Lista · ${t.segmentos.length} frases · ${minutos} min de reunión. Es automática: no distingue quién habla y puede equivocarse en nombres o términos técnicos.</p>
+        <p class="qc-hint">✅ Lista · ${t.segmentos.length} ${t.origen === 'archivo' ? 'intervenciones' : 'frases'} · ${minutos} min de reunión. ${t.origen === 'archivo' ? `Subida desde "${escapeHTML(t.archivo || 'archivo')}"${hablantesDe(t).length ? ` · hablan: ${escapeHTML(hablantesDe(t).join(' · '))}` : ''}` : 'Es automática: no distingue quién habla y puede equivocarse en nombres o términos técnicos.'}</p>
         <details class="reu-texto"><summary>Ver el texto</summary><pre>${escapeHTML(transcripcionComoTexto(t))}</pre></details>
         <div class="reu-modos">
           <button type="button" class="btn btn-primary" id="btn-minuta">🧾 Generar la minuta</button>

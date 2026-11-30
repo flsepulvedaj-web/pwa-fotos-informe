@@ -131,7 +131,7 @@ export async function subirTranscripcion(reunionId) {
   const obra = await asegurarCarpetaObra(await getObra(reunion.obraId));
   if (!obra?.reunionesDriveFolderId) return false;
   const carpetaId = await carpetaDeReunion(reunion, obra);
-  const encabezado = `${reunion.titulo}\n${reunion.fecha} · ${reunion.modalidad || ''}\nTranscripción automática (no distingue quién habla)\n\n`;
+  const encabezado = `${reunion.titulo}\n${reunion.fecha} · ${reunion.modalidad || ''}\n${reunion.transcripcion.origen === 'archivo' ? `Transcripción subida desde el archivo "${reunion.transcripcion.archivo}"` : 'Transcripción automática (no distingue quién habla)'}\n\n`;
   await subirOReemplazarArchivo(carpetaId, 'transcripcion.txt', new Blob([encabezado + transcripcionComoTexto(reunion.transcripcion)], { type: 'text/plain' }));
   await subirOReemplazarArchivo(carpetaId, 'transcripcion.json', new Blob([JSON.stringify(reunion.transcripcion, null, 2)], { type: 'application/json' }));
   return true;

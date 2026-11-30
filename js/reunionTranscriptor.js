@@ -250,5 +250,7 @@ export function transcripcionComoTexto(transcripcion) {
     const t = Math.floor(s);
     return [Math.floor(t / 3600), Math.floor((t % 3600) / 60), t % 60].map((x) => String(x).padStart(2, '0')).join(':');
   };
-  return (transcripcion?.segmentos || []).map((s) => `[${hms(s.inicio)}] ${s.texto}`).join('\n');
+  return (transcripcion?.segmentos || [])
+    .map((s) => `${s.inicio != null ? `[${hms(s.inicio)}] ` : ''}${s.hablante ? `${s.hablante}: ` : ''}${s.texto}`)
+    .join('\n');
 }

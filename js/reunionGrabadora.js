@@ -40,6 +40,7 @@ export function estadoGrabacion() {
     partes: actual.n,
     conAudioSistema: actual.conAudioSistema && !actual.sistemaTerminado,
     micSilenciado: actual.micSilenciado,
+    micCortado: actual.micCortadoDesde != null,
     avisos: [...actual.avisos],
   };
 }
@@ -66,6 +67,7 @@ export function silenciarMicrofono(silenciar) {
   if (!actual) return;
   actual.micSilenciado = !!silenciar;
   actual.volumenMic.gain.setTargetAtTime(silenciar ? 0 : 1, actual.ctx.currentTime, 0.02);
+  actual.mic.getAudioTracks().forEach((t) => { t.enabled = !silenciar; });
   avisar();
 }
 
@@ -188,11 +190,75 @@ export async function iniciarGrabacion(reunion, { modo = 'pc', soloMicrofono = f
     })
   );
 
+  // El teléfono (o Windows) puede cortar el micrófono: llamada entrante, otra app
+  // que lo toma, pantalla bloqueada. Se avisa con la hora para saber qué falta.
+  const hhmm = (t) => new Date(t).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false });
+  actual.micCortadoDesde = null;
+  mic.getAudioTracks().forEach((t) => {
+    t.addEventListener('mute', () => {
+      if (!actual || actual.micCortadoDesde != null) return;
+      actual.micCortadoDesde = Date.now();
+      avisar();
+    });
+    t.addEventListener('unmute', () => {
+      if (!actual || actual.micCortadoDesde == null) return;
+      const desde = actual.micCortadoDesde;
+      actual.micCortadoDesde = null;
+      const seg = Math.round((Date.now() - desde) / 1000);
+      if (seg >= 2) actual.avisos.push(`El aparato cortó el micrófono de ${hhmm(desde)} a ${hhmm(Date.now())} (${seg} s): eso no quedó grabado. Pasa con llamadas o si se bloquea la pantalla.`);
+      avisar();
+    });
+    t.addEventListener('ended', () => {
+      if (!actual) return;
+      actual.avisos.push(`El micrófono se desconectó a las ${hhmm(Date.now())}. Termina la grabación y vuelve a grabar otra parte.`);
+      avisar();
+    });
+  });
+
   await updateReunion(reunion.id, { estado: 'grabando', inicio, modoGrabacion: pantalla ? 'pc' : 'micro' });
   window.addEventListener('beforeunload', avisoAlCerrar);
+  document.addEventListener('visibilitychange', alCambiarVisibilidad);
   nuevaParte();
   avisar();
   return { ok: true };
+}
+
+// ---- Pantalla encendida (solo en el modo mesa) ----
+// Normalmente se puede apagar la pantalla: en Android, Chrome sigue grabando el
+// micrófono. Si un teléfono igual pausa (iPhone, o algunos Android con ahorro de
+// batería), el modo mesa mantiene la pantalla encendida (en negro) con el
+// "wake lock". Si el aparato corta el micrófono, se avisa con la hora.
+export function mantenerPantallaEncendida(si) {
+  if (!actual) return;
+  actual.mantenerPantalla = !!si;
+  if (si) pedirPantallaEncendida();
+  else {
+    actual.wakeLock?.release().catch(() => {});
+    actual.wakeLock = null;
+  }
+}
+async function pedirPantallaEncendida() {
+  if (!actual || !actual.mantenerPantalla || !navigator.wakeLock || document.visibilityState !== 'visible') return;
+  try {
+    actual.wakeLock = await navigator.wakeLock.request('screen');
+  } catch {
+    /* sin permiso o batería baja: se sigue igual */
+  }
+}
+
+function alCambiarVisibilidad() {
+  if (!actual) return;
+  if (document.visibilityState === 'visible') {
+    // Al volver, el wake lock se perdió: se pide de nuevo.
+    pedirPantallaEncendida();
+    if (actual.ocultaDesde) {
+      const seg = Math.round((Date.now() - actual.ocultaDesde) / 1000);
+      actual.ocultaDesde = null;
+      if (seg >= 5 && actual.micCortadoDesde == null) avisar();
+    }
+  } else {
+    actual.ocultaDesde = Date.now();
+  }
 }
 
 function avisoAlCerrar(e) {
@@ -209,7 +275,7 @@ function nuevaParte() {
   const trozos = [];
   const comienzo = Date.now();
   const opciones = g.mimeType ? { mimeType: g.mimeType, audioBitsPerSecond: 48000 } : { audioBitsPerSecond: 48000 };
-  const recorder = new MediaRecorder(g.destino.stream, opciones);
+  const recorder = new MediaRecorder(g.pantalla ? g.destino.stream : g.mic, opciones);
   g.recorder = recorder;
   recorder.ondataavailable = (e) => { if (e.data?.size) trozos.push(e.data); };
   recorder.onstop = () => {
@@ -249,8 +315,10 @@ export async function detenerGrabacion() {
   g.mic?.getTracks().forEach((t) => t.stop());
   g.pantalla?.getTracks().forEach((t) => t.stop());
   await g.ctx.close().catch(() => {});
+  try { await g.wakeLock?.release(); } catch { /* nada */ }
   actual = null;
   window.removeEventListener('beforeunload', avisoAlCerrar);
+  document.removeEventListener('visibilitychange', alCambiarVisibilidad);
   const fin = Date.now();
   const anterior = await getReunion(g.reunionId);
   const reunion = await updateReunion(g.reunionId, { estado: 'grabada', fin, duracionMs: (anterior?.duracionMs || 0) + (fin - g.inicio) });

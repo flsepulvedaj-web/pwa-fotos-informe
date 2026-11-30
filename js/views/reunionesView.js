@@ -4,9 +4,10 @@ import { modulesForEmail, getCachedPermissions } from '../permissions.js';
 import { uploadObrasIndex } from '../obraSync.js';
 import { navigate } from '../router.js';
 import { promptDialog, toast, escapeHTML, confirmDialog } from '../utils.js';
-import { iniciarGrabacion, detenerGrabacion, estadoGrabacion, nivelesGrabacion, onGrabacion, formatoDuracion, silenciarMicrofono } from '../reunionGrabadora.js';
+import { iniciarGrabacion, detenerGrabacion, estadoGrabacion, nivelesGrabacion, onGrabacion, formatoDuracion, silenciarMicrofono, mantenerPantallaEncendida } from '../reunionGrabadora.js';
 import { abrirControlFlotante, flotanteDisponible } from '../reunionFlotante.js';
-import { subirPendientesEnFondo, asegurarCarpetaObra, subirTranscripcion } from '../reunionSync.js';
+import { esTelefono } from '../reunionTranscriptor.js';
+import { subirPendientesEnFondo, asegurarCarpetaObra, subirTranscripcion, traerReunionesDeDrive, traerPartesDeDrive, bajarPartesFaltantes } from '../reunionSync.js';
 import { leerTranscripcionArchivo, hablantesDe } from '../reunionTranscripcionSubida.js';
 import { datosMinutaPorDefecto, generarMinuta, wordDeMinuta, subirMinutaADrive, nombreArchivoMinuta } from '../reunionMinuta.js';
 import { estadoTranscriptor, activarTranscriptor, transcriptorVistoAntes, transcribirReunion, esperarTranscripcion, transcripcionComoTexto, buscarInstaladorTranscriptor, DESCARGA_TRANSCRIPTOR } from '../reunionTranscriptor.js';
@@ -63,7 +64,7 @@ export async function renderReunionesView(container, obraId) {
         const partes = partesPorReunion[i];
         const enDrive = partes.filter((p) => p.driveFileId).length;
         const grabandoEsta = enCurso?.reunionId === r.id;
-        const estado = grabandoEsta ? '🔴 Grabando ahora' : r.estado === 'grabada' ? `✅ Grabada · ${formatoDuracion(r.duracionMs)}` : r.estado === 'grabando' ? '⚠️ Grabación interrumpida' : 'Sin grabar';
+        const estado = grabandoEsta ? '🔴 Grabando ahora' : r.grabandoEnOtroAparato ? '📱 Grabándose en otro aparato' : r.estado === 'grabada' ? `✅ Grabada · ${formatoDuracion(r.duracionMs)}` : r.estado === 'grabando' ? '⚠️ Grabación interrumpida' : 'Sin grabar';
         return `
           <button type="button" class="qc-project-card" data-reunion="${r.id}">
             <span class="qc-project-name">${escapeHTML(r.titulo)}</span>
@@ -75,6 +76,13 @@ export async function renderReunionesView(container, obraId) {
     <div class="fab-row"><button class="fab fab-primary" id="btn-new" title="Nueva reunión">➕</button></div>
   `;
 
+  if (!renderReunionesView.trayendo) {
+    renderReunionesView.trayendo = true;
+    traerReunionesDeDrive(obraId)
+      .then((cambios) => { if (cambios && container.isConnected) renderReunionesView(container, obraId); })
+      .catch((err) => console.error('No se pudieron traer las reuniones de Drive:', err))
+      .finally(() => { renderReunionesView.trayendo = false; });
+  }
   container.querySelector('#btn-back').addEventListener('click', () => navigate(`/control/obra/${obraId}`));
   container.querySelectorAll('[data-reunion]').forEach((b) => b.addEventListener('click', () => navigate(`/control/obra/${obraId}/reuniones/${b.dataset.reunion}`)));
   container.querySelector('#btn-link').addEventListener('click', async () => {
@@ -133,10 +141,13 @@ export async function renderReunionView(container, obraId, reunionId) {
           <span>Pregunté a todos los asistentes y <strong>estuvieron de acuerdo</strong> con que la reunión se grabe y se transcriba.</span>
         </label>
         <div class="reu-modos">
-          <button type="button" class="btn btn-primary" id="btn-grabar-pc" disabled>🎙️ Grabar reunión del PC (Teams, Meet, Zoom)</button>
-          <button type="button" class="btn btn-secondary" id="btn-grabar-micro" disabled>🎤 Grabar solo con el micrófono (presencial)</button>
+          ${esTelefono()
+            ? `<button type="button" class="btn btn-primary" id="btn-grabar-micro" disabled>🎤 Grabar con el micrófono del teléfono</button>
+               <p class="qc-hint">Para reuniones presenciales o con Teams en altavoz. Deja el teléfono en la mesa cerca de quienes hablan. Puedes apagar la pantalla: sigue grabando (si el teléfono corta el micrófono, Vizor te avisa con la hora). Si tu teléfono pausa la grabación, usa el <strong>modo mesa</strong> (pantalla negra encendida). Después, en el PC, la reunión aparece sola para transcribirla y hacer la minuta.</p>`
+            : `<button type="button" class="btn btn-primary" id="btn-grabar-pc" disabled>🎙️ Grabar reunión del PC (Teams, Meet, Zoom)</button>
+               <button type="button" class="btn btn-secondary" id="btn-grabar-micro" disabled>🎤 Grabar solo con el micrófono (presencial)</button>`}
         </div>
-        <details class="reu-ayuda">
+        <details class="reu-ayuda"${esTelefono() ? ' hidden' : ''}>
           <summary>¿Cómo escucha la reunión de Teams?</summary>
           <ol>
             <li>Únete a la reunión en Teams como siempre.</li>
@@ -161,6 +172,8 @@ export async function renderReunionView(container, obraId, reunionId) {
         ${g.avisos.map((a) => `<p class="qc-hint qc-warn">⚠️ ${escapeHTML(a)}</p>`).join('')}
         <button type="button" class="btn ${g.micSilenciado ? 'reu-mute-on' : 'btn-secondary'} reu-mute" id="btn-mute">${g.micSilenciado ? '🔇 Tu micrófono está silenciado · tocar para activar' : '🎤 Silenciar mi micrófono en la grabación'}</button>
         <p class="qc-hint">Ojo: silenciarte en Teams <strong>no</strong> silencia esta grabación. Si te llaman o hablas algo privado, usa este botón (el audio de la reunión se sigue grabando).</p>
+        <p class="qc-hint qc-warn" id="reu-mic-cortado" ${g.micCortado ? '' : 'hidden'}>⚠️ El aparato cortó el micrófono en este momento (¿llamada o pantalla bloqueada?). Lo que se diga ahora no queda grabado.</p>
+        ${esTelefono() ? '<button type="button" class="btn btn-secondary" id="btn-modo-mesa">🌙 Modo mesa (pantalla negra, sigue grabando)</button>' : ''}
         ${flotanteDisponible() ? '<button type="button" class="btn btn-secondary" id="btn-flotante">🪟 Abrir controles flotantes (quedan encima de Teams)</button>' : ''}
         <p class="qc-hint">Puedes cambiar de pantalla en Vizor: sigue grabando. Cada 2 minutos se guarda una parte y se sube a Drive.</p>
         <button type="button" class="btn btn-primary reu-stop" id="btn-terminar">⏹ Terminar grabación</button>
@@ -173,8 +186,12 @@ export async function renderReunionView(container, obraId, reunionId) {
     return `
       <section class="qc-card">
         <h3>Grabación</h3>
-        <p class="qc-hint">${partes.length} parte(s) · ${formatoDuracion(partes.reduce((s, p) => s + (p.duracionMs || 0), 0))} · ${enDrive === partes.length ? '☁️ todo en Drive' : `☁️ ${enDrive} de ${partes.length} en Drive`}</p>
-        <audio id="reu-audio" controls preload="none" class="reu-audio"></audio>
+        <p class="qc-hint">${partes.length} parte(s) · ${formatoDuracion(partes.every((p) => p.duracionMs) ? partes.reduce((s, p) => s + p.duracionMs, 0) : reunion.duracionMs || 0)} · ${enDrive === partes.length ? '☁️ todo en Drive' : `☁️ ${enDrive} de ${partes.length} en Drive`}</p>
+        ${partes.some((p) => !p.blob)
+          ? `<p class="qc-hint">📱 Grabada en otro aparato: ${partes.filter((p) => !p.blob).length} parte(s) están en Drive y se bajan al escuchar o transcribir.</p>
+             <button type="button" class="btn btn-secondary" id="btn-bajar-partes">⬇️ Bajar la grabación para escucharla</button>`
+          : '<audio id="reu-audio" controls preload="none" class="reu-audio"></audio>'}
+        ${reunion.grabandoEnOtroAparato ? '<p class="qc-hint qc-warn">📱 Esta reunión se está grabando en otro aparato. Espera a que termine antes de transcribir.</p>' : ''}
         <p class="qc-hint" id="reu-parte-actual"></p>
         ${enDrive < partes.length ? `<button type="button" class="btn btn-secondary" id="btn-subir">☁️ Subir a Drive ahora</button>` : ''}
         ${!obra.reunionesDriveFolderId ? '<p class="qc-hint qc-warn">Todavía no se pudo crear la carpeta en Drive (¿sin internet o sin sesión de Google?). Mientras, todo queda guardado en este aparato y se sube después.</p>' : ''}
@@ -229,6 +246,21 @@ export async function renderReunionView(container, obraId, reunionId) {
     container.querySelector('#btn-mute')?.addEventListener('click', () => {
       const g = estadoGrabacion();
       if (g) silenciarMicrofono(!g.micSilenciado);
+    });
+    container.querySelector('#btn-modo-mesa')?.addEventListener('click', abrirModoMesa);
+    container.querySelector('#btn-bajar-partes')?.addEventListener('click', async (ev) => {
+      const b = ev.currentTarget;
+      b.disabled = true;
+      try {
+        await bajarPartesFaltantes(reunionId, (h, t) => { b.textContent = `⬇️ Bajando de Drive… ${h} de ${t}`; });
+        await recargar();
+        paint();
+      } catch (err) {
+        console.error(err);
+        toast('No se pudo bajar la grabación de Drive. Revisa la conexión.');
+        b.disabled = false;
+        b.textContent = '⬇️ Bajar la grabación para escucharla';
+      }
     });
     container.querySelector('#btn-flotante')?.addEventListener('click', async () => {
       if (!(await abrirControlFlotante())) toast('No se pudo abrir la ventanita flotante en este navegador.');
@@ -627,16 +659,31 @@ export async function renderReunionView(container, obraId, reunionId) {
       .finally(() => esperandoTranscripcion.delete(reunionId));
   }
 
-  function empezarTranscripcion() {
+  async function empezarTranscripcion() {
     progresoActual = { fase: 'preparando', progreso: 0 };
     pintarProgreso(container.querySelector('#reu-transcripcion'));
+    if (partes.some((p) => !p.blob)) {
+      try {
+        await bajarPartesFaltantes(reunionId, (h, t) => {
+          const caja = container.querySelector('#reu-transcripcion');
+          if (caja) caja.innerHTML = `<h3>📝 Transcripción</h3><p class="qc-hint">⬇️ Bajando la grabación desde Drive… ${h} de ${t} partes</p><div class="reu-barra reu-barra-grande"><span style="width:${t ? Math.round((h / t) * 100) : 0}%"></span></div>`;
+        });
+        await recargar();
+      } catch (err) {
+        console.error(err);
+        progresoActual = null;
+        toast('No se pudo bajar la grabación de Drive. Revisa la conexión.');
+        pintarTranscripcion();
+        return;
+      }
+    }
     seguirTranscripcion(transcribirReunion(reunion, obra.name, alAvanzar));
   }
 
 
   function prepararReproductor() {
     const audio = container.querySelector('#reu-audio');
-    if (!audio || !partes.length) return;
+    if (!audio || !partes.length || partes.some((p) => !p.blob)) return;
     reproductorUrls = partes.map((p) => URL.createObjectURL(p.blob));
     let i = 0;
     const rotulo = container.querySelector('#reu-parte-actual');
@@ -654,6 +701,47 @@ export async function renderReunionView(container, obraId, reunionId) {
     });
   }
 
+  // Modo mesa (teléfono): pantalla negra a pantalla completa con el tiempo y el
+  // botón de silenciar. Gasta poca batería y evita toques sin querer; la pantalla
+  // sigue "encendida" para que el teléfono no pause la grabación.
+  function abrirModoMesa() {
+    const capa = document.createElement('div');
+    capa.className = 'reu-mesa';
+    capa.innerHTML = `
+      <p class="reu-mesa-rec">● Grabando <span id="mesa-t"></span></p>
+      <p class="reu-mesa-nivel"><span id="mesa-nv"></span></p>
+      <p class="reu-mesa-aviso" id="mesa-aviso" hidden>⚠️ Micrófono cortado por el teléfono</p>
+      <button type="button" id="mesa-mute"></button>
+      <button type="button" id="mesa-salir">Salir del modo mesa</button>`;
+    document.body.appendChild(capa);
+    capa.requestFullscreen?.().catch(() => {});
+    mantenerPantallaEncendida(true);
+    const pintar = () => {
+      const g = estadoGrabacion();
+      if (!g) return cerrar();
+      capa.querySelector('#mesa-t').textContent = formatoDuracion(g.transcurridoMs);
+      capa.querySelector('#mesa-nv').style.width = `${Math.round(nivelesGrabacion().mic * 100)}%`;
+      capa.querySelector('#mesa-aviso').hidden = !g.micCortado;
+      const b = capa.querySelector('#mesa-mute');
+      b.textContent = g.micSilenciado ? '🔇 Silenciado · tocar para activar' : '🎤 Silenciar micrófono';
+      b.classList.toggle('reu-mesa-silenciado', !!g.micSilenciado);
+    };
+    const intervalo = setInterval(pintar, 500);
+    function cerrar() {
+      clearInterval(intervalo);
+      mantenerPantallaEncendida(false);
+      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      capa.remove();
+    }
+    capa.querySelector('#mesa-mute').addEventListener('click', () => {
+      const g = estadoGrabacion();
+      if (g) silenciarMicrofono(!g.micSilenciado);
+      pintar();
+    });
+    capa.querySelector('#mesa-salir').addEventListener('click', cerrar);
+    pintar();
+  }
+
   function animarNiveles() {
     const paso = () => {
       if (!container.isConnected || !estadoGrabacion()) return;
@@ -664,6 +752,8 @@ export async function renderReunionView(container, obraId, reunionId) {
       const mic = container.querySelector('#nivel-mic');
       const sis = container.querySelector('#nivel-sis');
       if (mic) mic.style.width = `${Math.round(n.mic * 100)}%`;
+      const cortado = container.querySelector('#reu-mic-cortado');
+      if (cortado) cortado.hidden = !g.micCortado;
       const mute = container.querySelector('#btn-mute');
       if (mute && mute.dataset.silenciado !== String(g.micSilenciado)) {
         mute.dataset.silenciado = String(g.micSilenciado);
@@ -715,6 +805,9 @@ export async function renderReunionView(container, obraId, reunionId) {
   const quitar = onGrabacion(async () => {
     if (!container.isConnected) return quitar();
     const g = estadoGrabacion();
+    // El aviso de micrófono cortado se muestra al tiro (sin esperar la animación).
+    const cortado = container.querySelector('#reu-mic-cortado');
+    if (cortado) cortado.hidden = !g?.micCortado;
     await recargar();
     if (!container.isConnected) return quitar();
     // Mientras graba, solo se repinta si cambió algo importante (no en cada parte, para no cortar la animación).
@@ -722,6 +815,12 @@ export async function renderReunionView(container, obraId, reunionId) {
   });
 
   paint();
+  // Al abrir: si la grabación viene de otro aparato, ver si llegaron partes nuevas.
+  if (reunion.importadaDeDrive && !estadoGrabacion()) {
+    traerPartesDeDrive(reunionId)
+      .then(async (cambios) => { if (cambios) { await recargar(); if (container.isConnected && !progresoActual) paint(); } })
+      .catch((err) => console.error('No se pudo revisar Drive:', err));
+  }
   // Al abrir: sube lo que haya quedado pendiente de antes (sin bloquear).
   if (partes.some((p) => !p.driveFileId) && isSignedIn() && obra.reunionesDriveFolderId && !estadoGrabacion()) {
     subirPendientesEnFondo(reunionId).then(async () => { await recargar(); if (container.isConnected && !estadoGrabacion()) paint(); });

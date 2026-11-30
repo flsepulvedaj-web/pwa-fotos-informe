@@ -1626,6 +1626,26 @@ export async function addReunionParte({ reunionId, n, blob, mimeType, duracionMs
   return parte;
 }
 
+/** Guarda una reunión que viene de Drive (grabada en otro aparato), con su mismo id. */
+export async function guardarReunionImportada(reunion) {
+  const store = await tx('reuniones', 'readwrite');
+  const now = Date.now();
+  const completa = { estado: 'grabada', consentimiento: null, inicio: null, fin: null, duracionMs: 0, createdAt: now, ...reunion, updatedAt: now };
+  await wrap(store.put(completa));
+  return completa;
+}
+
+/** Registra una parte que está en Drive pero todavía no se bajó a este aparato (blob: null). */
+export async function addReunionParteRemota({ reunionId, n, mimeType, driveFileId, duracionMs = null }) {
+  const store = await tx('reunionPartes', 'readwrite');
+  const id = `${reunionId}:${String(n).padStart(4, '0')}`;
+  const existente = await wrap(store.get(id));
+  if (existente) return existente;
+  const parte = { id, reunionId, n, blob: null, mimeType, duracionMs, driveFileId, createdAt: Date.now() };
+  await wrap(store.put(parte));
+  return parte;
+}
+
 export async function getReunionPartes(reunionId) {
   const store = await tx('reunionPartes', 'readonly');
   const results = await wrap(store.index('by_reunionId').getAll(reunionId));

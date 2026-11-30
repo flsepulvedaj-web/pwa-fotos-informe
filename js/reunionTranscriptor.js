@@ -179,6 +179,7 @@ export async function partesAWav(partes, onProgreso) {
 export async function transcribirReunion(reunion, obraNombre, onEstado = () => {}) {
   const partes = await getReunionPartes(reunion.id);
   if (!partes.length) throw new Error('Esta reunión todavía no tiene grabación.');
+  if (partes.some((p) => !p.blob)) throw new Error('Faltan partes de la grabación por bajar de Drive.');
   onEstado({ fase: 'preparando', progreso: 0 });
   const wav = await partesAWav(partes, (p) => onEstado({ fase: 'preparando', progreso: p }));
   onEstado({ fase: 'enviando', progreso: 0 });

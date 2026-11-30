@@ -122,7 +122,7 @@ export async function renderPermissionsAdminView(container) {
     container.querySelectorAll('.permissions-remove-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const target = btn.dataset.removeEmail;
-        const ok = await confirmDialog(`¿Quitar a ${target}? Deja de ver todos los módulos hasta que lo agregues de nuevo.`);
+        const ok = await confirmDialog(`¿Quitar a ${target}? Deja de ver todos los módulos hasta que lo agregues de nuevo.`, 'Quitar');
         if (!ok) return;
         delete permissions[target];
         scheduleSave();

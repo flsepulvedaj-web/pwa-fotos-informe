@@ -637,7 +637,7 @@ export async function renderFoldersView(container, folderId) {
         // Confirmar con los nombres a la vista: en el selector es fácil
         // marcar una carpeta más grande (ej. PROYECTOS) sin darse cuenta, y
         // todas las fotos terminan sueltas ahí.
-        const confirmed = picked && await confirmDialog(`¿Enlazar "${folder.name}" con la carpeta "${picked.name}" de Drive? Revisa que sea la carpeta de esta obra o zona y no una más grande (por ejemplo PROYECTOS).`);
+        const confirmed = picked && await confirmDialog(`¿Enlazar "${folder.name}" con la carpeta "${picked.name}" de Drive? Revisa que sea la carpeta de esta obra o zona y no una más grande que tenga muchas obras adentro.`, 'Enlazar');
         if (confirmed) {
           await updateFolder(folder.id, { driveFolderId: picked.id, driveFolderName: picked.name });
           const queued = await queuePhotosForNewDriveLink(folder.id, picked.id);
@@ -656,7 +656,7 @@ export async function renderFoldersView(container, folderId) {
         toast('No se pudo conectar con Google Drive.');
       }
     } else if (action === 'unlink-drive') {
-      const ok = await confirmDialog('¿Desenlazar esta carpeta de Google Drive? Las fotos ya subidas quedan como están; las nuevas dejarán de subirse solas.');
+      const ok = await confirmDialog('¿Desenlazar esta carpeta de Google Drive? Las fotos ya subidas quedan como están; las nuevas dejarán de subirse solas.', 'Desenlazar');
       if (ok) {
         await updateFolder(folder.id, { driveFolderId: null, driveFolderName: null });
         toast('Carpeta desenlazada.');

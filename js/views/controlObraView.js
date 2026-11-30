@@ -207,7 +207,8 @@ export async function renderControlObraView(container, obraId) {
         return;
       }
       const ok = await confirmDialog(
-        `¿Reiniciar los pendientes de "${obra.name}"? Se borra TODO el historial de Checklist diario (con sus fotos) y de Avance programado, tanto de este teléfono como de Drive (queda recuperable desde la papelera de Drive por un tiempo). Personal en obra y Protocolos NO se tocan. Esta acción es para partir de cero — no se puede deshacer desde la app.`
+        `¿Reiniciar los pendientes de "${obra.name}"? Se borra TODO el historial de Checklist diario (con sus fotos) y de Avance programado, tanto de este teléfono como de Drive (queda recuperable desde la papelera de Drive por un tiempo). Personal en obra y Protocolos NO se tocan. Esta acción es para partir de cero — no se puede deshacer desde la app.`,
+        'Reiniciar'
       );
       if (!ok) return;
 

@@ -93,7 +93,7 @@ export async function renderControlHomeView(container) {
         // tipeó el nombre de nuevo).
         const similar = findSimilarObra(result.name, await getAllObras());
         if (similar) {
-          const seguir = await confirmDialog(`Ya existe una obra parecida: "${similar.name}" — ¿seguro que querés crear una obra nueva?`);
+          const seguir = await confirmDialog(`Ya existe una obra parecida: "${similar.name}" — ¿seguro que querés crear una obra nueva?`, 'Crear igual');
           if (!seguir) return;
         }
         await createObra(result.name);

@@ -191,7 +191,7 @@ export function confirmDialog(message, confirmLabel = 'Eliminar') {
         <p class="modal-message">${escapeHTML(message)}</p>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" data-action="cancel">Cancelar</button>
-          <button type="button" class="btn btn-danger" data-action="confirm">${escapeHTML(confirmLabel)}</button>
+          <button type="button" class="btn ${/eliminar|borrar|reiniciar|quitar|restablecer/i.test(confirmLabel) ? 'btn-danger' : 'btn-primary'}" data-action="confirm">${escapeHTML(confirmLabel)}</button>
         </div>
       </div>
     `;

@@ -60,7 +60,7 @@ export async function renderProtocolObraView(container, obraId) {
 
   container.querySelector('#btn-drive-link')?.addEventListener('click', async () => {
     if (obra.driveObraFolderId) {
-      const ok = await confirmDialog(`Esta obra está enlazada con "${obra.driveObraFolderName}" en Drive. ¿Desenlazarla? Lo que ya subiste queda en Drive tal como está; los protocolos que se emitan después no se subirán solos.`);
+      const ok = await confirmDialog(`Esta obra está enlazada con "${obra.driveObraFolderName}" en Drive. ¿Desenlazarla? Lo que ya subiste queda en Drive tal como está; los protocolos que se emitan después no se subirán solos.`, 'Desenlazar');
       if (!ok) return;
       await updateObra(obraId, {
         driveObraFolderId: null, driveObraFolderName: null,

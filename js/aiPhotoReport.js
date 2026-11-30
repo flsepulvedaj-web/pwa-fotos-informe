@@ -210,7 +210,7 @@ export async function openAutoPhotoReportFlow(folder) {
   let facades = [];
   let failedBatches = 0;
   if (!navigator.onLine) {
-    if (!(await confirmDialog('No hay internet, así que la IA no puede revisar las fachadas. ¿Armar el informe igual, sin fachadas?'))) return;
+    if (!(await confirmDialog('No hay internet, así que la IA no puede revisar las fachadas. ¿Armar el informe igual, sin fachadas?', 'Armar informe'))) return;
   } else {
     const overlay = showLoadingOverlay(`Revisando fachadas con IA (0 de ${Math.ceil(allPhotos.length / FACADE_BATCH_SIZE)})…`);
     let result;
@@ -228,7 +228,7 @@ export async function openAutoPhotoReportFlow(folder) {
       const why = result.firstError?.notDeployed
         ? 'El servidor de IA todavía no tiene la función de fachadas.'
         : (result.firstError?.message || 'No se pudo usar la IA.');
-      if (!(await confirmDialog(`${why} ¿Armar el informe igual, sin fachadas?`))) return;
+      if (!(await confirmDialog(`${why} ¿Armar el informe igual, sin fachadas?`, 'Armar informe'))) return;
       facades = [];
     }
   }

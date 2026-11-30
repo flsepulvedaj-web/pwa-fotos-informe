@@ -3569,6 +3569,9 @@ button {
 .reu-barra { height: 12px; border-radius: 6px; background: #e5e7eb; overflow: hidden; }
 .reu-barra span { display: block; height: 100%; width: 0; background: #16a34a; transition: width 0.1s linear; }
 .reu-stop { width: 100%; background: #dc2626; border-color: #dc2626; }
+.reu-mute { width: 100%; margin-top: 10px; }
+.reu-mute-on { background: #dc2626; border-color: #dc2626; color: #fff; font-weight: 700; }
+#btn-flotante { width: 100%; margin-bottom: 8px; }
 .reu-audio { width: 100%; margin: 6px 0; }
 .link-btn { background: none; border: 0; color: var(--color-primary); text-decoration: underline; cursor: pointer; padding: 0; font: inherit; }
 .rec-pill { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 150; background: #dc2626; color: #fff; border: 0; border-radius: 999px; padding: 8px 16px; font-weight: 700; font-size: 14px; box-shadow: 0 4px 14px rgba(0,0,0,.25); cursor: pointer; }

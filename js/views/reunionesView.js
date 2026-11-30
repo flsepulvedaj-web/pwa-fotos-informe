@@ -4,7 +4,8 @@ import { modulesForEmail, getCachedPermissions } from '../permissions.js';
 import { uploadObrasIndex } from '../obraSync.js';
 import { navigate } from '../router.js';
 import { promptDialog, toast, escapeHTML, confirmDialog } from '../utils.js';
-import { iniciarGrabacion, detenerGrabacion, estadoGrabacion, nivelesGrabacion, onGrabacion, formatoDuracion } from '../reunionGrabadora.js';
+import { iniciarGrabacion, detenerGrabacion, estadoGrabacion, nivelesGrabacion, onGrabacion, formatoDuracion, silenciarMicrofono } from '../reunionGrabadora.js';
+import { abrirControlFlotante, flotanteDisponible } from '../reunionFlotante.js';
 import { subirPendientesEnFondo, asegurarCarpetaObra, subirTranscripcion } from '../reunionSync.js';
 import { estadoTranscriptor, activarTranscriptor, transcriptorVistoAntes, transcribirReunion, esperarTranscripcion, transcripcionComoTexto, buscarInstaladorTranscriptor, DESCARGA_TRANSCRIPTOR } from '../reunionTranscriptor.js';
 
@@ -156,6 +157,9 @@ export async function renderReunionView(container, obraId, reunionId) {
           ${g.conAudioSistema ? '<label>🖥️ Audio de la reunión <span class="reu-barra"><span id="nivel-sis"></span></span></label>' : '<p class="qc-hint">Solo micrófono.</p>'}
         </div>
         ${g.avisos.map((a) => `<p class="qc-hint qc-warn">⚠️ ${escapeHTML(a)}</p>`).join('')}
+        <button type="button" class="btn ${g.micSilenciado ? 'reu-mute-on' : 'btn-secondary'} reu-mute" id="btn-mute">${g.micSilenciado ? '🔇 Tu micrófono está silenciado · tocar para activar' : '🎤 Silenciar mi micrófono en la grabación'}</button>
+        <p class="qc-hint">Ojo: silenciarte en Teams <strong>no</strong> silencia esta grabación. Si te llaman o hablas algo privado, usa este botón (el audio de la reunión se sigue grabando).</p>
+        ${flotanteDisponible() ? '<button type="button" class="btn btn-secondary" id="btn-flotante">🪟 Abrir controles flotantes (quedan encima de Teams)</button>' : ''}
         <p class="qc-hint">Puedes cambiar de pantalla en Vizor: sigue grabando. Cada 2 minutos se guarda una parte y se sube a Drive.</p>
         <button type="button" class="btn btn-primary reu-stop" id="btn-terminar">⏹ Terminar grabación</button>
       </section>`;
@@ -219,6 +223,13 @@ export async function renderReunionView(container, obraId, reunionId) {
     container.querySelector('#btn-grabar-pc')?.addEventListener('click', () => empezar('pc'));
     container.querySelector('#btn-grabar-micro')?.addEventListener('click', () => empezar('micro'));
     container.querySelector('#btn-terminar')?.addEventListener('click', terminar);
+    container.querySelector('#btn-mute')?.addEventListener('click', () => {
+      const g = estadoGrabacion();
+      if (g) silenciarMicrofono(!g.micSilenciado);
+    });
+    container.querySelector('#btn-flotante')?.addEventListener('click', async () => {
+      if (!(await abrirControlFlotante())) toast('No se pudo abrir la ventanita flotante en este navegador.');
+    });
     container.querySelector('#btn-subir')?.addEventListener('click', async () => {
       toast('Subiendo a Drive…');
       const r = await subirPendientesEnFondo(reunionId);
@@ -465,6 +476,12 @@ export async function renderReunionView(container, obraId, reunionId) {
       const mic = container.querySelector('#nivel-mic');
       const sis = container.querySelector('#nivel-sis');
       if (mic) mic.style.width = `${Math.round(n.mic * 100)}%`;
+      const mute = container.querySelector('#btn-mute');
+      if (mute && mute.dataset.silenciado !== String(g.micSilenciado)) {
+        mute.dataset.silenciado = String(g.micSilenciado);
+        mute.className = `btn ${g.micSilenciado ? 'reu-mute-on' : 'btn-secondary'} reu-mute`;
+        mute.textContent = g.micSilenciado ? '🔇 Tu micrófono está silenciado · tocar para activar' : '🎤 Silenciar mi micrófono en la grabación';
+      }
       if (sis) sis.style.width = `${Math.round(n.sistema * 100)}%`;
       requestAnimationFrame(paso);
     };

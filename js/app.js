@@ -93,7 +93,7 @@ function refreshRecPill() {
     recPill.hidden = true;
   } else {
     recPill.hidden = false;
-    recPill.textContent = `🔴 Grabando reunión · ${formatoDuracion(g.transcurridoMs)}`;
+    recPill.textContent = `🔴 Grabando reunión · ${formatoDuracion(g.transcurridoMs)}${g.micSilenciado ? ' · 🔇 mic silenciado' : ''}`;
   }
   if (g && !recTimer) recTimer = setInterval(refreshRecPill, 1000);
   if (!g && recTimer) { clearInterval(recTimer); recTimer = null; }

@@ -39,6 +39,7 @@ export function estadoGrabacion() {
     transcurridoMs: Date.now() - actual.inicio,
     partes: actual.n,
     conAudioSistema: actual.conAudioSistema && !actual.sistemaTerminado,
+    micSilenciado: actual.micSilenciado,
     avisos: [...actual.avisos],
   };
 }
@@ -55,6 +56,17 @@ export function nivelesGrabacion() {
     return Math.min(1, Math.sqrt(suma / datos.length) * 4);
   };
   return { mic: medir(actual.analizadorMic), sistema: actual.sistemaTerminado ? 0 : medir(actual.analizadorSistema) };
+}
+
+/**
+ * Silencia (o reactiva) TU micrófono en la grabación, sin parar de grabar el
+ * audio de la reunión. Ej.: te llaman por teléfono en plena reunión.
+ */
+export function silenciarMicrofono(silenciar) {
+  if (!actual) return;
+  actual.micSilenciado = !!silenciar;
+  actual.volumenMic.gain.setTargetAtTime(silenciar ? 0 : 1, actual.ctx.currentTime, 0.02);
+  avisar();
 }
 
 function tipoDeAudio() {
@@ -122,8 +134,12 @@ export async function iniciarGrabacion(reunion, { modo = 'pc', soloMicrofono = f
   const analizadorMic = ctx.createAnalyser();
   analizadorMic.fftSize = 1024;
   const srcMic = ctx.createMediaStreamSource(mic);
-  srcMic.connect(analizadorMic);
-  srcMic.connect(destino);
+  // El micrófono pasa por un "volumen" propio: así se puede silenciar SOLO en la
+  // grabación (silenciarse en Teams no afecta a Vizor; son cosas distintas).
+  const volumenMic = ctx.createGain();
+  srcMic.connect(volumenMic);
+  volumenMic.connect(analizadorMic);
+  volumenMic.connect(destino);
 
   let analizadorSistema = null;
   if (pantalla) {
@@ -151,6 +167,8 @@ export async function iniciarGrabacion(reunion, { modo = 'pc', soloMicrofono = f
     pantalla,
     analizadorMic,
     analizadorSistema,
+    volumenMic,
+    micSilenciado: false,
     conAudioSistema: !!pantalla,
     sistemaTerminado: false,
     avisos: [],

@@ -10,6 +10,32 @@ import { getReunionPartes, getReunion, updateReunion } from './db.js';
 
 export const TRANSCRIPTOR_URL = 'http://127.0.0.1:8766';
 export const DESCARGA_TRANSCRIPTOR = 'https://github.com/flsepulvedaj-web/vizor-transcriptor/releases/latest';
+
+// Enlace DIRECTO al instalador de la última versión publicada (como en LEEN
+// STUDIE): al tocar "Descargar" baja el .exe al tiro, sin pasar por la página de
+// GitHub. Si no se puede averiguar (sin internet, límite de GitHub), queda el
+// enlace a la página de versiones.
+let instaladorCache = null;
+export async function buscarInstaladorTranscriptor() {
+  if (instaladorCache) return instaladorCache;
+  try {
+    const r = await fetch('https://api.github.com/repos/flsepulvedaj-web/vizor-transcriptor/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (!r.ok) return null;
+    const d = await r.json();
+    const exe = (d.assets || []).find((a) => /Setup.*\.exe$/i.test(a.name));
+    if (!exe) return null;
+    instaladorCache = {
+      url: exe.browser_download_url,
+      version: String(d.tag_name || '').replace(/^v/, ''),
+      mb: Math.round(exe.size / 1024 / 1024),
+    };
+    return instaladorCache;
+  } catch {
+    return null;
+  }
+}
 // El Transcriptor NO arranca solo con Windows (decisión de Pancho: no todos los PC
 // aguantan tenerlo siempre encendido). Se abre desde Vizor con este enlace, que el
 // instalador registra en Windows; Chrome pregunta "¿Abrir Vizor Transcriptor?".

@@ -6,7 +6,7 @@ import { navigate } from '../router.js';
 import { promptDialog, toast, escapeHTML, confirmDialog } from '../utils.js';
 import { iniciarGrabacion, detenerGrabacion, estadoGrabacion, nivelesGrabacion, onGrabacion, formatoDuracion } from '../reunionGrabadora.js';
 import { subirPendientesEnFondo, asegurarCarpetaObra, subirTranscripcion } from '../reunionSync.js';
-import { estadoTranscriptor, activarTranscriptor, transcriptorVistoAntes, transcribirReunion, esperarTranscripcion, transcripcionComoTexto, DESCARGA_TRANSCRIPTOR } from '../reunionTranscriptor.js';
+import { estadoTranscriptor, activarTranscriptor, transcriptorVistoAntes, transcribirReunion, esperarTranscripcion, transcripcionComoTexto, buscarInstaladorTranscriptor, DESCARGA_TRANSCRIPTOR } from '../reunionTranscriptor.js';
 
 // Reuniones cuya transcripción ya se está esperando en esta sesión (para no esperar dos veces).
 const esperandoTranscripcion = new Set();
@@ -331,6 +331,15 @@ export async function renderReunionView(container, obraId, reunionId) {
       </div>
       ${visto ? '' : '<p class="qc-hint">Al descargarlo, ábrelo e instálalo (si Windows avisa, toca "Más información" → "Ejecutar de todas formas"). Luego toca <strong>Activar</strong>.</p>'}
       <p class="qc-hint" id="reu-activando" hidden></p>`;
+    // Cambia el botón al enlace directo del .exe en cuanto se sepa cuál es.
+    buscarInstaladorTranscriptor().then((inst) => {
+      const a = caja.querySelector('#btn-descargar');
+      if (!inst || !a) return;
+      a.href = inst.url;
+      a.removeAttribute('target');
+      a.textContent = `⬇️ Descargar el Transcriptor de Vizor (${inst.mb} MB)`;
+      a.addEventListener('click', () => toast(`Descargando el instalador (${inst.mb} MB)… cuando termine, ábrelo desde las descargas de Chrome.`));
+    });
     caja.querySelector('#btn-activar').addEventListener('click', async () => {
       const aviso = caja.querySelector('#reu-activando');
       aviso.hidden = false;

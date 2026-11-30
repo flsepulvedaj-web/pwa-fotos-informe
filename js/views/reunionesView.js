@@ -248,6 +248,18 @@ export async function renderReunionView(container, obraId, reunionId) {
   };
   let progresoActual = null;
 
+  // Cambia el botón Descargar al enlace directo del .exe en cuanto se sepa cuál es.
+  function prepararDescarga(caja) {
+    buscarInstaladorTranscriptor().then((inst) => {
+      const a = caja.querySelector('#btn-descargar');
+      if (!inst || !a) return;
+      a.href = inst.url;
+      a.removeAttribute('target');
+      a.textContent = `⬇️ Descargar el Transcriptor de Vizor (${inst.mb} MB)`;
+      a.addEventListener('click', () => toast(`Descargando el instalador (${inst.mb} MB)… cuando termine, ábrelo desde las descargas de Chrome.`));
+    });
+  }
+
   async function pintarTranscripcion() {
     const caja = container.querySelector('#reu-transcripcion');
     if (!caja) return;
@@ -310,6 +322,38 @@ export async function renderReunionView(container, obraId, reunionId) {
       caja.innerHTML = '<h3>📝 Transcripción</h3><p class="qc-hint">La transcripción se hace en un computador con el Transcriptor de Vizor instalado. Abre esta reunión en tu PC: la grabación ya está guardada.</p>';
       return;
     }
+    if (e.motivo === 'permiso') {
+      caja.innerHTML = `<h3>📝 Transcripción</h3>
+        <p class="modal-message">Falta un paso (solo la primera vez): darle permiso a Chrome para que Vizor se conecte con el <strong>Transcriptor de Vizor</strong> de este computador.</p>
+        <p class="qc-hint">Con el Transcriptor ya instalado y activo, toca <strong>Conectar</strong>. Chrome mostrará arriba a la izquierda un aviso sobre <strong>"dispositivos de la red local"</strong>: toca <strong>Permitir</strong>. El audio no sale de tu PC.</p>
+        <div class="reu-modos">
+          <button type="button" class="btn btn-primary" id="btn-conectar">🔓 Conectar con el Transcriptor</button>
+          <button type="button" class="btn btn-secondary" id="btn-activar">▶️ Activar el Transcriptor</button>
+          <a class="btn btn-secondary" id="btn-descargar" href="${DESCARGA_TRANSCRIPTOR}" target="_blank" rel="noopener">⬇️ Descargar el Transcriptor de Vizor</a>
+        </div>
+        <p class="qc-hint" id="reu-activando" hidden></p>`;
+      prepararDescarga(caja);
+      const aviso = caja.querySelector('#reu-activando');
+      caja.querySelector('#btn-conectar').addEventListener('click', async (ev) => {
+        ev.currentTarget.disabled = true;
+        aviso.hidden = false;
+        aviso.textContent = 'Esperando el permiso… en el aviso de Chrome (arriba a la izquierda) toca "Permitir".';
+        const r = await estadoTranscriptor({ esperarPermiso: true });
+        if (!container.isConnected) return;
+        if (r.instalado || r.motivo === 'bloqueado') return pintarTranscripcion();
+        // Permiso dado pero el programa no responde: está apagado o no instalado.
+        pintarTranscripcion();
+      });
+      caja.querySelector('#btn-activar').addEventListener('click', async () => {
+        aviso.hidden = false;
+        aviso.textContent = 'Abriendo el Transcriptor… si Chrome pregunta "¿Abrir Vizor Transcriptor?", toca Abrir; y si pregunta por "dispositivos de la red local", toca Permitir.';
+        const r = await activarTranscriptor();
+        if (!container.isConnected) return;
+        if (r) pintarTranscripcion();
+        else aviso.textContent = 'No respondió. Si todavía no lo instalas, descárgalo con el otro botón; si ya lo instalaste, vuelve a tocar Activar.';
+      });
+      return;
+    }
     if (e.motivo === 'bloqueado') {
       caja.innerHTML = `<h3>📝 Transcripción</h3>
         <p class="modal-message">Chrome está bloqueando la conexión con el Transcriptor de este computador.</p>
@@ -331,20 +375,12 @@ export async function renderReunionView(container, obraId, reunionId) {
       </div>
       ${visto ? '' : '<p class="qc-hint">Al descargarlo, ábrelo e instálalo (si Windows avisa, toca "Más información" → "Ejecutar de todas formas"). Luego toca <strong>Activar</strong>.</p>'}
       <p class="qc-hint" id="reu-activando" hidden></p>`;
-    // Cambia el botón al enlace directo del .exe en cuanto se sepa cuál es.
-    buscarInstaladorTranscriptor().then((inst) => {
-      const a = caja.querySelector('#btn-descargar');
-      if (!inst || !a) return;
-      a.href = inst.url;
-      a.removeAttribute('target');
-      a.textContent = `⬇️ Descargar el Transcriptor de Vizor (${inst.mb} MB)`;
-      a.addEventListener('click', () => toast(`Descargando el instalador (${inst.mb} MB)… cuando termine, ábrelo desde las descargas de Chrome.`));
-    });
+    prepararDescarga(caja);
     caja.querySelector('#btn-activar').addEventListener('click', async () => {
       const aviso = caja.querySelector('#reu-activando');
       aviso.hidden = false;
-      aviso.textContent = 'Abriendo el Transcriptor… si Chrome pregunta "¿Abrir Vizor Transcriptor?", toca Abrir.';
-      const r = await activarTranscriptor((seg) => { aviso.textContent = `Abriendo el Transcriptor… (${seg} s) si Chrome pregunta "¿Abrir Vizor Transcriptor?", toca Abrir.`; });
+      aviso.textContent = 'Abriendo el Transcriptor… si Chrome pregunta "¿Abrir Vizor Transcriptor?", toca Abrir; y si pregunta por "dispositivos de la red local", toca Permitir.';
+      const r = await activarTranscriptor((seg) => { aviso.textContent = `Abriendo el Transcriptor… (${seg} s) si Chrome pregunta "¿Abrir Vizor Transcriptor?", toca Abrir; y si pregunta por "dispositivos de la red local", toca Permitir.`; });
       if (!container.isConnected) return;
       if (r) pintarTranscripcion();
       else aviso.textContent = 'No respondió. Si todavía no lo instalas, descárgalo con el otro botón; si ya lo instalaste, vuelve a tocar Activar.';

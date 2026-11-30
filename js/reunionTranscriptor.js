@@ -49,9 +49,7 @@ async function pedir(ruta, opciones = {}, ms = 4000) {
   const control = new AbortController();
   const t = setTimeout(() => control.abort(), ms);
   try {
-    // `targetAddressSpace`: aviso a Chrome de que es una conexión a este mismo
-    // computador (permiso "dispositivos de la red local").
-    return await fetch(TRANSCRIPTOR_URL + ruta, { ...opciones, signal: control.signal, targetAddressSpace: 'local' });
+    return await fetch(TRANSCRIPTOR_URL + ruta, { ...opciones, signal: control.signal });
   } finally {
     clearTimeout(t);
   }
@@ -84,10 +82,15 @@ export const esTelefono = () => /Android|iPhone|iPad|iPod/i.test(navigator.userA
  * ¿Está el Transcriptor instalado y listo en este computador?
  * { instalado, listo, motivo: 'no-instalado' | 'bloqueado' | 'telefono' | 'preparando' }
  */
-export async function estadoTranscriptor() {
+export async function estadoTranscriptor({ esperarPermiso = false } = {}) {
   if (esTelefono()) return { instalado: false, listo: false, motivo: 'telefono' };
+  // Chrome pregunta "¿Permitir dispositivos de la red local?" la primera vez y la
+  // conexión queda en pausa hasta que se responde. Si se corta antes (como hacía
+  // la revisión rápida), la pregunta nunca alcanza a contestarse.
+  const permisoAntes = await permisoRedLocal();
+  if (permisoAntes === 'prompt' && !esperarPermiso) return { instalado: false, listo: false, motivo: 'permiso' };
   try {
-    const res = await pedir('/salud', {}, 2500);
+    const res = await pedir('/salud', {}, permisoAntes === 'prompt' ? 120000 : 2500);
     if (!res.ok) return { instalado: false, listo: false, motivo: 'no-instalado' };
     const s = await res.json();
     const listo = !!(s.ffmpeg && s.modelos?.small);
@@ -122,8 +125,9 @@ export async function activarTranscriptor(onEspera) {
   for (let i = 0; i < 40; i++) {
     await esperar(1000);
     onEspera?.(i + 1);
-    const e = await estadoTranscriptor();
+    const e = await estadoTranscriptor({ esperarPermiso: true });
     if (e.instalado) return e;
+    if (e.motivo === 'bloqueado') return e;
   }
   return null;
 }

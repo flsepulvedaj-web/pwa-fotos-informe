@@ -8,6 +8,7 @@ import { iniciarGrabacion, detenerGrabacion, estadoGrabacion, nivelesGrabacion, 
 import { abrirControlFlotante, flotanteDisponible } from '../reunionFlotante.js';
 import { subirPendientesEnFondo, asegurarCarpetaObra, subirTranscripcion } from '../reunionSync.js';
 import { leerTranscripcionArchivo, hablantesDe } from '../reunionTranscripcionSubida.js';
+import { datosMinutaPorDefecto, generarMinuta, wordDeMinuta, subirMinutaADrive, nombreArchivoMinuta } from '../reunionMinuta.js';
 import { estadoTranscriptor, activarTranscriptor, transcriptorVistoAntes, transcribirReunion, esperarTranscripcion, transcripcionComoTexto, buscarInstaladorTranscriptor, DESCARGA_TRANSCRIPTOR } from '../reunionTranscriptor.js';
 
 // Reuniones cuya transcripción ya se está esperando en esta sesión (para no esperar dos veces).
@@ -211,6 +212,7 @@ export async function renderReunionView(container, obraId, reunionId) {
           : bloqueConsentimiento()}
         ${bloquePartes()}
         <section class="qc-card" id="reu-transcripcion"></section>
+        <section class="qc-card" id="reu-minuta" hidden></section>
       </main>`;
 
     container.querySelector('#btn-back').addEventListener('click', () => navigate(`/control/obra/${obraId}/reuniones`));
@@ -246,6 +248,7 @@ export async function renderReunionView(container, obraId, reunionId) {
     prepararReproductor();
     if (pintadoGrabando) animarNiveles();
     pintarTranscripcion();
+    pintarMinuta();
   }
 
   // ---------- Transcripción ----------
@@ -270,6 +273,140 @@ export async function renderReunionView(container, obraId, reunionId) {
       a.textContent = `⬇️ Descargar el Transcriptor de Vizor (${inst.mb} MB)`;
       a.addEventListener('click', () => toast(`Descargando el instalador (${inst.mb} MB)… cuando termine, ábrelo desde las descargas de Chrome.`));
     });
+  }
+
+  // ---------------- Minuta (formato LEN) ----------------
+  let formMinutaAbierto = false;
+  let generandoMinuta = false;
+
+  function descargar(blob, nombre) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = nombre;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
+  function htmlMinuta(m) {
+    const lista = (xs, f) => (xs?.length ? xs.map(f).join('') : '');
+    const tablaHtml = (cols, filas) => `<div class="reu-min-tabla"><table><thead><tr>${cols.map((c) => `<th>${escapeHTML(c)}</th>`).join('')}</tr></thead><tbody>${filas.map((f) => `<tr>${f.map((v) => `<td>${escapeHTML(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    return `
+      ${m.dudas?.length ? `<div class="reu-min-dudas"><strong>⚠️ Revisa antes de enviar:</strong><ul>${lista(m.dudas, (d) => `<li>${escapeHTML(d)}</li>`)}</ul></div>` : ''}
+      <p class="reu-min-titulo">${escapeHTML(m.titulo)}</p>
+      <p>${escapeHTML(m.resumen)}</p>
+      <h4>Participantes</h4>
+      ${m.participantes?.length ? tablaHtml(['Nombre', 'Organización', 'Rol'], m.participantes.map((x) => [x.nombre, x.organizacion, x.rol])) : '<p class="qc-hint">Por definir.</p>'}
+      <h4>Objetivo</h4><p>${escapeHTML(m.objetivo)}</p>
+      <h4>Temas tratados</h4><ul>${lista(m.temas, (t) => `<li><strong>${escapeHTML(t.tema)}:</strong> ${escapeHTML(t.detalle)}</li>`)}</ul>
+      <h4>Acuerdos</h4>${m.acuerdos?.length ? `<ol>${lista(m.acuerdos, (a) => `<li>${escapeHTML(a)}</li>`)}</ol>` : '<p class="qc-hint">No se registraron acuerdos.</p>'}
+      <h4>Compromisos</h4>
+      ${m.compromisos?.length ? tablaHtml(['N°', 'Compromiso', 'Responsable', 'Plazo'], m.compromisos.map((c, i) => [String(i + 1), c.compromiso, c.responsable, c.plazo])) : '<p class="qc-hint">No se registraron compromisos.</p>'}
+      <h4>Observaciones del PML</h4>
+      ${m.observaciones_pml?.length ? `${m.observaciones_pml_intro ? `<p>${escapeHTML(m.observaciones_pml_intro)}</p>` : ''}<ul>${lista(m.observaciones_pml, (o) => `<li><strong>${escapeHTML(o.tema)}:</strong> ${escapeHTML(o.detalle)}</li>`)}</ul>` : '<p class="qc-hint">Sin observaciones.</p>'}
+      <h4>Próxima reunión</h4><p>${escapeHTML(m.proxima_reunion?.descripcion || 'Por definir.')}</p>
+      ${m.proxima_reunion?.temario?.length ? `<ul>${lista(m.proxima_reunion.temario, (t) => `<li>${escapeHTML(t)}</li>`)}</ul>` : ''}
+      <div class="reu-min-interna">
+        <h4>🔒 Apreciaciones internas de LEN (no se envían)</h4>
+        ${m.apreciaciones_intro ? `<p>${escapeHTML(m.apreciaciones_intro)}</p>` : ''}
+        ${m.apreciaciones_internas?.length ? tablaHtml(['Tema', 'Apreciación', 'Acción LEN'], m.apreciaciones_internas.map((a) => [a.tema, a.apreciacion, a.accion])) : '<p class="qc-hint">Sin apreciaciones internas.</p>'}
+      </div>`;
+  }
+
+  function pintarMinuta() {
+    const caja = container.querySelector('#reu-minuta');
+    if (!caja) return;
+    if (!reunion.transcripcion || estadoGrabacion()?.reunionId === reunionId) {
+      caja.hidden = true;
+      return;
+    }
+    caja.hidden = false;
+    if (generandoMinuta) {
+      caja.innerHTML = `<h3>🧾 Minuta</h3>
+        <p class="modal-message">🤖 La IA está redactando la minuta en el formato de LEN…</p>
+        <p class="qc-hint">Suele tardar entre 1 y 3 minutos, según lo larga que fue la reunión. No cierres Vizor.</p>
+        <div class="reu-barra reu-barra-grande"><span class="reu-progreso-indeterminado"></span></div>`;
+      return;
+    }
+    if (!reunion.minuta && !formMinutaAbierto) {
+      caja.innerHTML = `<h3>🧾 Minuta</h3>
+        <p class="qc-hint">Con la transcripción, la IA redacta la minuta en el formato de LEN (datos, participantes, temas, acuerdos, compromisos, observaciones del PML, próxima reunión y apreciaciones internas). La revisas y la descargas en Word.</p>
+        <button type="button" class="btn btn-primary" id="btn-abrir-minuta">🧾 Preparar la minuta</button>`;
+      caja.querySelector('#btn-abrir-minuta').addEventListener('click', () => { formMinutaAbierto = true; pintarMinuta(); });
+      return;
+    }
+    if (formMinutaAbierto) {
+      const d = datosMinutaPorDefecto(reunion, obra);
+      const campo = (id, etiqueta, valor, ayuda = '') =>
+        `<label>${etiqueta}<input type="text" id="${id}" value="${escapeHTML(valor || '')}" ${ayuda ? `placeholder="${escapeHTML(ayuda)}"` : ''}></label>`;
+      caja.innerHTML = `<h3>🧾 Minuta · datos</h3>
+        <p class="qc-hint">Revisa estos datos (la IA no los adivina). El encabezado, "Proyecto" y "Redacta" se recuerdan para las próximas reuniones de esta obra.</p>
+        <div class="modal-form reu-min-form">
+          ${campo('m-enc1', 'Encabezado del proyecto (línea 1, opcional)', d.encabezado1, 'Ej: SOLICITUD DE PROPUESTA SDP N° 26-051, BID')}
+          ${campo('m-enc2', 'Encabezado del proyecto (línea 2, opcional)', d.encabezado2, 'Ej: nombre del servicio o del proyecto')}
+          ${campo('m-fecha', 'Fecha y hora', d.fechaHora)}
+          ${campo('m-dur', 'Duración', d.duracion, 'Ej: 40 minutos')}
+          ${campo('m-mod', 'Modalidad', d.modalidad)}
+          ${campo('m-convoca', 'Convoca', d.convoca, 'Ej: BID (Francisca López)')}
+          ${campo('m-proyecto', 'Proyecto', d.proyecto)}
+          ${campo('m-redacta', 'Redacta', d.redacta, 'Ej: LEN, PML del proyecto')}
+          <label>Indicaciones para la IA (opcional)<textarea id="m-instr" rows="3" placeholder="Ej: Carolina es de A&E. La próxima reunión es el martes 9 a las 11:30. No incluir el tema de honorarios.">${escapeHTML(reunion.minuta?.instrucciones || '')}</textarea></label>
+        </div>
+        <div class="reu-modos">
+          <button type="button" class="btn btn-primary" id="btn-generar-minuta">🤖 ${reunion.minuta ? 'Volver a generar la minuta' : 'Generar la minuta'}</button>
+          <button type="button" class="btn btn-secondary" id="btn-cancelar-minuta">Cancelar</button>
+        </div>
+        ${reunion.minuta ? '<p class="qc-hint">Ojo: volver a generar reemplaza la minuta actual.</p>' : ''}`;
+      caja.querySelector('#btn-cancelar-minuta').addEventListener('click', () => { formMinutaAbierto = false; pintarMinuta(); });
+      caja.querySelector('#btn-generar-minuta').addEventListener('click', async () => {
+        const v = (id) => caja.querySelector(`#${id}`).value.trim();
+        const datos = {
+          ...d,
+          encabezado1: v('m-enc1'), encabezado2: v('m-enc2'), fechaHora: v('m-fecha'), duracion: v('m-dur'),
+          modalidad: v('m-mod'), convoca: v('m-convoca'), proyecto: v('m-proyecto'), redacta: v('m-redacta'),
+        };
+        const instrucciones = caja.querySelector('#m-instr').value;
+        generandoMinuta = true;
+        pintarMinuta();
+        try {
+          await generarMinuta({ reunion, obra, datos, instrucciones, autor: email });
+          await recargar();
+          formMinutaAbierto = false;
+          toast('🧾 Minuta lista. Revísala y descarga el Word.');
+          if (isSignedIn()) {
+            subirMinutaADrive(reunionId)
+              .then(async (ok) => { if (ok) { await recargar(); if (container.isConnected) pintarMinuta(); } })
+              .catch((err) => console.error('No se pudo subir la minuta a Drive:', err));
+          }
+        } catch (err) {
+          console.error(err);
+          toast(err.message || 'No se pudo generar la minuta.');
+        } finally {
+          generandoMinuta = false;
+          if (container.isConnected) pintarMinuta();
+        }
+      });
+      return;
+    }
+    const mm = reunion.minuta;
+    caja.innerHTML = `<h3>🧾 Minuta</h3>
+      <p class="qc-hint">Redactada por la IA el ${escapeHTML(new Date(mm.generadaEn).toLocaleString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}${mm.enDrive ? ' · ☁️ Word guardado en Drive' : ''} · Revísala antes de enviarla: en Word la puedes corregir.</p>
+      <div class="reu-modos">
+        <button type="button" class="btn btn-primary" id="btn-word-enviar">⬇️ Word para enviar</button>
+        <button type="button" class="btn btn-secondary" id="btn-word-interno">⬇️ Word interno (con apreciaciones LEN)</button>
+      </div>
+      <details class="reu-min-vista" open><summary>Ver la minuta</summary>${htmlMinuta(mm.contenido)}</details>
+      <button type="button" class="btn btn-secondary reu-min-rehacer" id="btn-rehacer-minuta">✏️ Cambiar datos o indicaciones y volver a generar</button>`;
+    const bajar = async (interna) => {
+      try {
+        descargar(await wordDeMinuta(reunion, { interna }), nombreArchivoMinuta(reunion, interna));
+      } catch (err) {
+        console.error(err);
+        toast('No se pudo armar el Word de la minuta.');
+      }
+    };
+    caja.querySelector('#btn-word-enviar').addEventListener('click', () => bajar(false));
+    caja.querySelector('#btn-word-interno').addEventListener('click', () => bajar(true));
+    caja.querySelector('#btn-rehacer-minuta').addEventListener('click', () => { formMinutaAbierto = true; pintarMinuta(); });
   }
 
   // Botón "Subir una transcripción" (ej. la de Teams), debajo de lo que muestre el bloque.
@@ -305,6 +442,7 @@ export async function renderReunionView(container, obraId, reunionId) {
       toast(`Transcripción cargada: ${resumen}`);
       if (isSignedIn()) subirTranscripcion(reunionId).catch((err) => console.error('No se pudo guardar la transcripción en Drive:', err));
       pintarTranscripcion();
+      pintarMinuta();
     });
   }
 
@@ -335,10 +473,14 @@ export async function renderReunionView(container, obraId, reunionId) {
         <p class="qc-hint">✅ Lista · ${t.segmentos.length} ${t.origen === 'archivo' ? 'intervenciones' : 'frases'} · ${minutos} min de reunión. ${t.origen === 'archivo' ? `Subida desde "${escapeHTML(t.archivo || 'archivo')}"${hablantesDe(t).length ? ` · hablan: ${escapeHTML(hablantesDe(t).join(' · '))}` : ''}` : 'Es automática: no distingue quién habla y puede equivocarse en nombres o términos técnicos.'}</p>
         <details class="reu-texto"><summary>Ver el texto</summary><pre>${escapeHTML(transcripcionComoTexto(t))}</pre></details>
         <div class="reu-modos">
-          <button type="button" class="btn btn-primary" id="btn-minuta">🧾 Generar la minuta</button>
+          <button type="button" class="btn btn-primary" id="btn-minuta">🧾 ${reunion.minuta ? 'Ver la minuta' : 'Generar la minuta'}</button>
           <button type="button" class="btn btn-secondary" id="btn-txt">⬇️ Descargar el texto</button>
         </div>`;
-      caja.querySelector('#btn-minuta').addEventListener('click', () => toast('La minuta en el formato de LEN es el siguiente paso: ya casi.'));
+      caja.querySelector('#btn-minuta').addEventListener('click', () => {
+        if (!reunion.minuta) formMinutaAbierto = true;
+        pintarMinuta();
+        container.querySelector('#reu-minuta')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
       caja.querySelector('#btn-txt').addEventListener('click', () => {
         const blob = new Blob([transcripcionComoTexto(t)], { type: 'text/plain' });
         const a = document.createElement('a');

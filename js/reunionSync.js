@@ -136,3 +136,14 @@ export async function subirTranscripcion(reunionId) {
   await subirOReemplazarArchivo(carpetaId, 'transcripcion.json', new Blob([JSON.stringify(reunion.transcripcion, null, 2)], { type: 'application/json' }));
   return true;
 }
+
+/** Sube (o reemplaza) un archivo en la carpeta de Drive de la reunión (ej. el Word de la minuta). */
+export async function subirArchivoAReunion(reunionId, nombre, blob) {
+  const reunion = await getReunion(reunionId);
+  if (!reunion || !isSignedIn()) return false;
+  const obra = await asegurarCarpetaObra(await getObra(reunion.obraId));
+  if (!obra?.reunionesDriveFolderId) return false;
+  const carpetaId = await carpetaDeReunion(reunion, obra);
+  await subirOReemplazarArchivo(carpetaId, nombre, blob);
+  return true;
+}

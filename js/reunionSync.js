@@ -5,8 +5,9 @@
 //   - parte-001.webm, parte-002.webm… (la grabación, en partes de ~2 minutos)
 //   - reunion.json (título, fecha, consentimiento, duración…)
 // Nunca se sube dos veces la misma parte: antes de subir se busca si ya está.
-import { getReunion, getReunionPartes, updateReunionParte, updateReunion, getObra } from './db.js';
-import { findOrCreateDriveFolder, findFileByName, uploadFile, updateFileContent, isSignedIn } from './googleDrive.js';
+import { getReunion, getReunionPartes, updateReunionParte, updateReunion, getObra, updateObra } from './db.js';
+import { findOrCreateDriveFolder, findFileByName, uploadFile, updateFileContent, isSignedIn, DEFAULT_ROOT_FOLDER } from './googleDrive.js';
+import { uploadObrasIndex } from './obraSync.js';
 
 const enCurso = new Map();
 
@@ -21,6 +22,27 @@ export const nombreParte = (parte) => `parte-${String(parte.n).padStart(3, '0')}
 function nombreCarpeta(reunion) {
   const titulo = String(reunion.titulo || 'Reunión').replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 80);
   return `${reunion.fecha || ''} ${titulo}`.trim();
+}
+
+export const CARPETA_REUNIONES = 'REUNIONES';
+
+/**
+ * Carpeta de Drive de las reuniones de una obra. Si la obra todavía no tiene una
+ * (no se eligió otra a mano), se arma sola: Proyectos LEN › REUNIONES › <obra>,
+ * y se comparte con el equipo en el índice de obras. Devuelve la obra actualizada.
+ */
+export async function asegurarCarpetaObra(obra) {
+  if (!obra || obra.reunionesDriveFolderId) return obra;
+  if (!isSignedIn()) return obra;
+  const raiz = await findOrCreateDriveFolder(DEFAULT_ROOT_FOLDER.id, CARPETA_REUNIONES);
+  const nombre = String(obra.name || 'Obra').replace(/[\\/:*?"<>|]+/g, '-').trim();
+  const carpeta = await findOrCreateDriveFolder(raiz.id, nombre);
+  const actualizada = await updateObra(obra.id, {
+    reunionesDriveFolderId: carpeta.id,
+    reunionesDriveFolderName: `${CARPETA_REUNIONES} › ${carpeta.name}`,
+  });
+  uploadObrasIndex(); // le llega al resto del equipo
+  return actualizada || { ...obra, reunionesDriveFolderId: carpeta.id };
 }
 
 /** Sube en segundo plano lo que falte (una subida a la vez por reunión; las llamadas extra se encadenan). */
@@ -47,7 +69,7 @@ export async function subirPendientes(reunionId) {
   const partes = await getReunionPartes(reunionId);
   const faltan = partes.filter((p) => !p.driveFileId);
   if (!isSignedIn()) return { subidas: 0, pendientes: faltan.length, motivo: 'sin-sesion' };
-  const obra = await getObra(reunion.obraId);
+  const obra = await asegurarCarpetaObra(await getObra(reunion.obraId));
   if (!obra?.reunionesDriveFolderId) return { subidas: 0, pendientes: faltan.length, motivo: 'sin-carpeta' };
 
   let carpetaId = reunion.driveFolderId;

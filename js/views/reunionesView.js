@@ -5,7 +5,7 @@ import { uploadObrasIndex } from '../obraSync.js';
 import { navigate } from '../router.js';
 import { promptDialog, toast, escapeHTML, confirmDialog } from '../utils.js';
 import { iniciarGrabacion, detenerGrabacion, estadoGrabacion, nivelesGrabacion, onGrabacion, formatoDuracion } from '../reunionGrabadora.js';
-import { subirPendientesEnFondo } from '../reunionSync.js';
+import { subirPendientesEnFondo, asegurarCarpetaObra } from '../reunionSync.js';
 
 const MODALIDADES = ['Teams', 'Meet', 'Zoom', 'Presencial', 'Otra'];
 const hoyISO = () => {
@@ -27,9 +27,15 @@ async function conAcceso(container, obraId) {
 
 /** Lista de reuniones de una obra. */
 export async function renderReunionesView(container, obraId) {
-  const obra = await getObra(obraId);
+  let obra = await getObra(obraId);
   if (!obra) return navigate('/control');
   if (!(await conAcceso(container, obraId))) return;
+  // La carpeta de Drive se arma sola (Proyectos LEN › REUNIONES › <obra>) si todavía no hay una.
+  try {
+    obra = await asegurarCarpetaObra(obra);
+  } catch (err) {
+    console.error('No se pudo preparar la carpeta de reuniones en Drive:', err);
+  }
   const reuniones = await getReunionesByObra(obraId);
   const enCurso = estadoGrabacion();
   const partesPorReunion = await Promise.all(reuniones.map((r) => getReunionPartes(r.id)));
@@ -43,8 +49,8 @@ export async function renderReunionesView(container, obraId) {
       <section class="qc-card">
         ${obra.reunionesDriveFolderId
           ? `<p class="qc-hint">📁 Las grabaciones se guardan en Drive, en <strong>${escapeHTML(obra.reunionesDriveFolderName || 'la carpeta vinculada')}</strong>. <button type="button" class="link-btn" id="btn-link">Cambiar</button></p>`
-          : `<p class="modal-message">Elige la carpeta de Drive donde se guardarán las grabaciones de las reuniones de esta obra. Te recomiendo una que solo vean quienes deben verla.</p>
-             <button type="button" class="btn btn-secondary" id="btn-link">📁 Vincular carpeta de Drive</button>`}
+          : `<p class="modal-message">Las grabaciones se guardarán solas en Drive, en <strong>Proyectos LEN › REUNIONES › ${escapeHTML(obra.name)}</strong>, apenas inicies sesión con Google.</p>
+             <button type="button" class="btn btn-secondary" id="btn-link">📁 Elegir otra carpeta</button>`}
       </section>
       ${reuniones.length ? `<section class="qc-project-list">${reuniones.map((r, i) => {
         const partes = partesPorReunion[i];
@@ -161,7 +167,7 @@ export async function renderReunionView(container, obraId, reunionId) {
         <audio id="reu-audio" controls preload="none" class="reu-audio"></audio>
         <p class="qc-hint" id="reu-parte-actual"></p>
         ${enDrive < partes.length ? `<button type="button" class="btn btn-secondary" id="btn-subir">☁️ Subir a Drive ahora</button>` : ''}
-        ${!obra.reunionesDriveFolderId ? '<p class="qc-hint qc-warn">Falta vincular la carpeta de Drive de las reuniones (en la lista de reuniones de la obra). Mientras, todo queda guardado en este aparato.</p>' : ''}
+        ${!obra.reunionesDriveFolderId ? '<p class="qc-hint qc-warn">Todavía no se pudo crear la carpeta en Drive (¿sin internet o sin sesión de Google?). Mientras, todo queda guardado en este aparato y se sube después.</p>' : ''}
       </section>`;
   }
 
@@ -213,7 +219,7 @@ export async function renderReunionView(container, obraId, reunionId) {
       toast('Subiendo a Drive…');
       const r = await subirPendientesEnFondo(reunionId);
       await recargar();
-      toast(r?.motivo === 'sin-carpeta' ? 'Falta vincular la carpeta de Drive de las reuniones.' : r?.motivo === 'sin-sesion' ? 'Inicia sesión con Google para subir.' : r?.error ? 'No se pudo subir. Revisa la conexión.' : '☁️ Listo.');
+      toast(r?.motivo === 'sin-carpeta' ? 'No se pudo crear la carpeta de reuniones en Drive.' : r?.motivo === 'sin-sesion' ? 'Inicia sesión con Google para subir.' : r?.error ? 'No se pudo subir. Revisa la conexión.' : '☁️ Listo.');
       paint();
     });
     container.querySelector('#btn-cerrar-interrumpida')?.addEventListener('click', async () => {
@@ -292,7 +298,7 @@ export async function renderReunionView(container, obraId, reunionId) {
     await recargar();
     if (container.isConnected) {
       paint();
-      if (r?.motivo === 'sin-carpeta') toast('Falta vincular la carpeta de Drive de las reuniones: la grabación quedó en este aparato.');
+      if (r?.motivo) toast('La grabación quedó guardada en este aparato y se sube a Drive cuando haya conexión y sesión de Google.');
     }
   }
 

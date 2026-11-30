@@ -8,6 +8,7 @@
 import { getReunion, getReunionPartes, updateReunionParte, updateReunion, getObra, updateObra } from './db.js';
 import { findOrCreateDriveFolder, findFileByName, uploadFile, updateFileContent, isSignedIn, DEFAULT_ROOT_FOLDER } from './googleDrive.js';
 import { uploadObrasIndex } from './obraSync.js';
+import { transcripcionComoTexto } from './reunionTranscriptor.js';
 
 const enCurso = new Map();
 
@@ -72,12 +73,7 @@ export async function subirPendientes(reunionId) {
   const obra = await asegurarCarpetaObra(await getObra(reunion.obraId));
   if (!obra?.reunionesDriveFolderId) return { subidas: 0, pendientes: faltan.length, motivo: 'sin-carpeta' };
 
-  let carpetaId = reunion.driveFolderId;
-  if (!carpetaId) {
-    const carpeta = await findOrCreateDriveFolder(obra.reunionesDriveFolderId, nombreCarpeta(reunion));
-    carpetaId = carpeta.id;
-    await updateReunion(reunionId, { driveFolderId: carpeta.id, driveFolderName: carpeta.name });
-  }
+  const carpetaId = await carpetaDeReunion(reunion, obra);
 
   let subidas = 0;
   for (const parte of faltan) {
@@ -113,4 +109,30 @@ async function subirFicha(carpetaId, reunion, nPartes) {
   if (id) await updateFileContent(id, blob);
   else id = (await uploadFile(carpetaId, blob, 'reunion.json')).id;
   fichaIds.set(carpetaId, id);
+}
+
+async function carpetaDeReunion(reunion, obra) {
+  if (reunion.driveFolderId) return reunion.driveFolderId;
+  const carpeta = await findOrCreateDriveFolder(obra.reunionesDriveFolderId, nombreCarpeta(reunion));
+  await updateReunion(reunion.id, { driveFolderId: carpeta.id, driveFolderName: carpeta.name });
+  return carpeta.id;
+}
+
+async function subirOReemplazarArchivo(carpetaId, nombre, blob) {
+  const existente = await findFileByName(carpetaId, nombre);
+  if (existente) await updateFileContent(existente.id, blob);
+  else await uploadFile(carpetaId, blob, nombre);
+}
+
+/** Guarda la transcripción en la carpeta de Drive de la reunión (texto legible + datos). */
+export async function subirTranscripcion(reunionId) {
+  const reunion = await getReunion(reunionId);
+  if (!reunion?.transcripcion || !isSignedIn()) return false;
+  const obra = await asegurarCarpetaObra(await getObra(reunion.obraId));
+  if (!obra?.reunionesDriveFolderId) return false;
+  const carpetaId = await carpetaDeReunion(reunion, obra);
+  const encabezado = `${reunion.titulo}\n${reunion.fecha} · ${reunion.modalidad || ''}\nTranscripción automática (no distingue quién habla)\n\n`;
+  await subirOReemplazarArchivo(carpetaId, 'transcripcion.txt', new Blob([encabezado + transcripcionComoTexto(reunion.transcripcion)], { type: 'text/plain' }));
+  await subirOReemplazarArchivo(carpetaId, 'transcripcion.json', new Blob([JSON.stringify(reunion.transcripcion, null, 2)], { type: 'application/json' }));
+  return true;
 }

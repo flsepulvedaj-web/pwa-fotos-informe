@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v168';
+const CACHE_VERSION = 'v169';
 const CACHE_NAME = `fotos-informe-shell-${CACHE_VERSION}`;
 
 const APP_SHELL = [
@@ -69,6 +69,7 @@ const APP_SHELL = [
   './js/views/reunionesView.js',
   './js/reunionGrabadora.js',
   './js/reunionSync.js',
+  './js/reunionTranscriptor.js',
   './js/views/exportView.js',
   './js/views/protocolHomeView.js',
   './js/views/protocolObraView.js',

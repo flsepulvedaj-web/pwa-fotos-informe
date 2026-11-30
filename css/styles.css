@@ -3573,3 +3573,8 @@ button {
 .link-btn { background: none; border: 0; color: var(--color-primary); text-decoration: underline; cursor: pointer; padding: 0; font: inherit; }
 .rec-pill { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 150; background: #dc2626; color: #fff; border: 0; border-radius: 999px; padding: 8px 16px; font-weight: 700; font-size: 14px; box-shadow: 0 4px 14px rgba(0,0,0,.25); cursor: pointer; }
 @media (max-width: 480px) { .reu-niveles label { grid-template-columns: 1fr; } }
+
+.reu-barra-grande { height: 16px; margin: 6px 0 10px; }
+.reu-barra-grande span { background: var(--color-primary); }
+.reu-texto pre { white-space: pre-wrap; font-size: 13px; max-height: 50vh; overflow-y: auto; background: #f4f5f7; padding: 10px; border-radius: 8px; }
+.reu-modos a.btn { text-align: center; text-decoration: none; }

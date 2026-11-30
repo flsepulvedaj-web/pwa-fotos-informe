@@ -5,7 +5,11 @@ import { uploadObrasIndex } from '../obraSync.js';
 import { navigate } from '../router.js';
 import { promptDialog, toast, escapeHTML, confirmDialog } from '../utils.js';
 import { iniciarGrabacion, detenerGrabacion, estadoGrabacion, nivelesGrabacion, onGrabacion, formatoDuracion } from '../reunionGrabadora.js';
-import { subirPendientesEnFondo, asegurarCarpetaObra } from '../reunionSync.js';
+import { subirPendientesEnFondo, asegurarCarpetaObra, subirTranscripcion } from '../reunionSync.js';
+import { estadoTranscriptor, activarTranscriptor, transcriptorVistoAntes, transcribirReunion, esperarTranscripcion, transcripcionComoTexto, DESCARGA_TRANSCRIPTOR } from '../reunionTranscriptor.js';
+
+// Reuniones cuya transcripción ya se está esperando en esta sesión (para no esperar dos veces).
+const esperandoTranscripcion = new Set();
 
 const MODALIDADES = ['Teams', 'Meet', 'Zoom', 'Presencial', 'Otra'];
 const hoyISO = () => {
@@ -201,7 +205,7 @@ export async function renderReunionView(container, obraId, reunionId) {
           ? `${bloqueConsentimiento().replace('<h3>Antes de grabar</h3>', '<h3>¿Grabar otra parte?</h3>')}`
           : bloqueConsentimiento()}
         ${bloquePartes()}
-        <section class="qc-card"><p class="qc-hint">🧾 Próximamente: transcripción y minuta en el formato de LEN.</p></section>
+        <section class="qc-card" id="reu-transcripcion"></section>
       </main>`;
 
     container.querySelector('#btn-back').addEventListener('click', () => navigate(`/control/obra/${obraId}/reuniones`));
@@ -229,7 +233,162 @@ export async function renderReunionView(container, obraId, reunionId) {
     });
     prepararReproductor();
     if (pintadoGrabando) animarNiveles();
+    pintarTranscripcion();
   }
+
+  // ---------- Transcripción ----------
+
+  const FASES = {
+    preparando: 'Preparando el audio',
+    enviando: 'Enviando al Transcriptor',
+    en_cola: 'En cola',
+    extrayendo: 'Preparando',
+    transcribiendo: 'Transcribiendo',
+    'sin-conexion': 'Esperando al Transcriptor (¿se cerró? Actívalo de nuevo)',
+  };
+  let progresoActual = null;
+
+  async function pintarTranscripcion() {
+    const caja = container.querySelector('#reu-transcripcion');
+    if (!caja) return;
+    const g = estadoGrabacion();
+    if (!partes.length || g?.reunionId === reunionId) {
+      caja.hidden = true;
+      return;
+    }
+    caja.hidden = false;
+
+    if (reunion.transcripcion) {
+      const t = reunion.transcripcion;
+      const minutos = Math.max(1, Math.round((t.duracionSeg || reunion.duracionMs / 1000) / 60));
+      caja.innerHTML = `
+        <h3>📝 Transcripción</h3>
+        <p class="qc-hint">✅ Lista · ${t.segmentos.length} frases · ${minutos} min de reunión. Es automática: no distingue quién habla y puede equivocarse en nombres o términos técnicos.</p>
+        <details class="reu-texto"><summary>Ver el texto</summary><pre>${escapeHTML(transcripcionComoTexto(t))}</pre></details>
+        <div class="reu-modos">
+          <button type="button" class="btn btn-primary" id="btn-minuta">🧾 Generar la minuta</button>
+          <button type="button" class="btn btn-secondary" id="btn-txt">⬇️ Descargar el texto</button>
+        </div>`;
+      caja.querySelector('#btn-minuta').addEventListener('click', () => toast('La minuta en el formato de LEN es el siguiente paso: ya casi.'));
+      caja.querySelector('#btn-txt').addEventListener('click', () => {
+        const blob = new Blob([transcripcionComoTexto(t)], { type: 'text/plain' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `Transcripción ${reunion.fecha} ${reunion.titulo}.txt`.replace(/[\\/:*?"<>|]+/g, '-');
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      });
+      return;
+    }
+
+    if (reunion.transcripcionEnCurso || progresoActual) {
+      pintarProgreso(caja);
+      if (!esperandoTranscripcion.has(reunionId) && reunion.transcripcionEnCurso) seguirTranscripcion(esperarTranscripcion(reunionId, alAvanzar));
+      return;
+    }
+
+    caja.innerHTML = '<h3>📝 Transcripción</h3><p class="qc-hint">Buscando el Transcriptor de Vizor en este computador…</p>';
+    const e = await estadoTranscriptor();
+    if (!container.isConnected || reunion.transcripcion || reunion.transcripcionEnCurso || progresoActual) return;
+    const minutos = Math.max(1, Math.round(((reunion.duracionMs || 0) * 0.5) / 60000));
+
+    if (e.instalado && e.listo) {
+      caja.innerHTML = `
+        <h3>📝 Transcripción</h3>
+        <p class="qc-hint">El Transcriptor de Vizor está activo en este computador. Transcribe aquí mismo, sin internet y sin costo (tomará unos ${minutos} min; puedes seguir usando el PC).</p>
+        <button type="button" class="btn btn-primary" id="btn-transcribir">📝 Transcribir la reunión</button>`;
+      caja.querySelector('#btn-transcribir').addEventListener('click', empezarTranscripcion);
+      return;
+    }
+    if (e.instalado) {
+      caja.innerHTML = `<h3>📝 Transcripción</h3><p class="qc-hint">El Transcriptor está preparando el modelo de voz. Espera un momento.</p>
+        <button type="button" class="btn btn-secondary" id="btn-revisar">Revisar de nuevo</button>`;
+      caja.querySelector('#btn-revisar').addEventListener('click', pintarTranscripcion);
+      return;
+    }
+    if (e.motivo === 'telefono') {
+      caja.innerHTML = '<h3>📝 Transcripción</h3><p class="qc-hint">La transcripción se hace en un computador con el Transcriptor de Vizor instalado. Abre esta reunión en tu PC: la grabación ya está guardada.</p>';
+      return;
+    }
+    if (e.motivo === 'bloqueado') {
+      caja.innerHTML = `<h3>📝 Transcripción</h3>
+        <p class="modal-message">Chrome está bloqueando la conexión con el Transcriptor de este computador.</p>
+        <p class="qc-hint">Toca el <strong>candado</strong> junto a la dirección (arriba a la izquierda) → busca <strong>"Dispositivos de la red local"</strong> (o "Acceso a la red local") → <strong>Permitir</strong>. Después vuelve a cargar la página.</p>
+        <button type="button" class="btn btn-secondary" id="btn-revisar">Revisar de nuevo</button>`;
+      caja.querySelector('#btn-revisar').addEventListener('click', pintarTranscripcion);
+      return;
+    }
+    // No responde: o no está instalado, o está instalado pero apagado.
+    const visto = transcriptorVistoAntes();
+    caja.innerHTML = `
+      <h3>📝 Transcripción</h3>
+      ${visto
+        ? '<p class="modal-message">El Transcriptor de Vizor está apagado. Actívalo para transcribir (se apaga solo cuando termina).</p>'
+        : '<p class="modal-message">Para transcribir necesitas el <strong>Transcriptor de Vizor</strong> en este computador. Se instala una vez; después se activa con el botón de aquí y se apaga solo cuando termina.</p>'}
+      <div class="reu-modos">
+        <button type="button" class="btn ${visto ? 'btn-primary' : 'btn-secondary'}" id="btn-activar">▶️ Activar el Transcriptor</button>
+        <a class="btn ${visto ? 'btn-secondary' : 'btn-primary'}" id="btn-descargar" href="${DESCARGA_TRANSCRIPTOR}" target="_blank" rel="noopener">⬇️ Descargar el Transcriptor de Vizor</a>
+      </div>
+      ${visto ? '' : '<p class="qc-hint">Al descargarlo, ábrelo e instálalo (si Windows avisa, toca "Más información" → "Ejecutar de todas formas"). Luego toca <strong>Activar</strong>.</p>'}
+      <p class="qc-hint" id="reu-activando" hidden></p>`;
+    caja.querySelector('#btn-activar').addEventListener('click', async () => {
+      const aviso = caja.querySelector('#reu-activando');
+      aviso.hidden = false;
+      aviso.textContent = 'Abriendo el Transcriptor… si Chrome pregunta "¿Abrir Vizor Transcriptor?", toca Abrir.';
+      const r = await activarTranscriptor((seg) => { aviso.textContent = `Abriendo el Transcriptor… (${seg} s) si Chrome pregunta "¿Abrir Vizor Transcriptor?", toca Abrir.`; });
+      if (!container.isConnected) return;
+      if (r) pintarTranscripcion();
+      else aviso.textContent = 'No respondió. Si todavía no lo instalas, descárgalo con el otro botón; si ya lo instalaste, vuelve a tocar Activar.';
+    });
+  }
+
+  function pintarProgreso(caja) {
+    if (!caja) return;
+    const p = progresoActual || { fase: 'en_cola', progreso: 0 };
+    const pct = Math.round((p.progreso || 0) * 100);
+    const eta = p.etaSeg ? ` · quedan ~${Math.max(1, Math.round(p.etaSeg / 60))} min` : '';
+    caja.innerHTML = `
+      <h3>📝 Transcripción</h3>
+      <p class="qc-hint">${escapeHTML(FASES[p.fase] || p.fase)}… ${pct}%${eta}</p>
+      <div class="reu-barra reu-barra-grande"><span style="width:${pct}%"></span></div>
+      <p class="qc-hint">Puedes seguir usando el PC o cambiar de pantalla; al volver, aquí verás el avance.</p>`;
+  }
+
+  function alAvanzar(p) {
+    progresoActual = p;
+    if (container.isConnected) pintarProgreso(container.querySelector('#reu-transcripcion'));
+  }
+
+  function seguirTranscripcion(promesa) {
+    esperandoTranscripcion.add(reunionId);
+    promesa
+      .then(async () => {
+        await recargar();
+        progresoActual = null;
+        subirTranscripcion(reunionId).catch((err) => console.error('No se pudo guardar la transcripción en Drive:', err));
+        if (container.isConnected) {
+          toast('📝 Transcripción lista.');
+          paint();
+        }
+      })
+      .catch(async (err) => {
+        console.error(err);
+        await recargar();
+        progresoActual = null;
+        if (container.isConnected) {
+          toast(err.message || 'No se pudo transcribir.');
+          paint();
+        }
+      })
+      .finally(() => esperandoTranscripcion.delete(reunionId));
+  }
+
+  function empezarTranscripcion() {
+    progresoActual = { fase: 'preparando', progreso: 0 };
+    pintarProgreso(container.querySelector('#reu-transcripcion'));
+    seguirTranscripcion(transcribirReunion(reunion, obra.name, alAvanzar));
+  }
+
 
   function prepararReproductor() {
     const audio = container.querySelector('#reu-audio');

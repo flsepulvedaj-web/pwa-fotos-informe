@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v176';
+const CACHE_VERSION = 'v177';
 const CACHE_NAME = `fotos-informe-shell-${CACHE_VERSION}`;
 
 const APP_SHELL = [
@@ -108,6 +108,7 @@ const APP_SHELL = [
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
   './icons/watermark-logo.png',
+  './icons/logo-len-blanco.png',
 ];
 
 self.addEventListener('install', (event) => {

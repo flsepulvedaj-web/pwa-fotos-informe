@@ -1,9 +1,14 @@
-import { buildObraReportPDF, downloadBlob, sanitizeFilename } from '../pdfExport.js';
+import { buildObraReportPDF, downloadBlob, sanitizeFilename, REPORT_STYLES, getStyleById } from '../pdfExport.js';
 import { updatePhoto, updateFolder, getPhotosByFolder } from '../db.js';
 import { escapeHTML, toast, sampleRandom } from '../utils.js';
 import { REPORT_FORMATS, getFormatById, labelForPhoto } from '../reportFormats.js';
 
 const LAST_FORMAT_KEY = 'export-last-format';
+const LAST_STYLE_KEY = 'export-last-style';
+
+function leerLocal(clave) {
+  try { return localStorage.getItem(clave); } catch { return null; }
+}
 
 function defaultPeriod() {
   try {
@@ -80,6 +85,9 @@ export function openExportReviewScreen(photos, folder) {
     // sin perder cuál era el universo original al cambiar de formato.
     let orderedPhotos = format.randomCount ? sampleRandom(photos, format.randomCount) : [...photos];
     const captionDrafts = new Map(photos.map((p) => [p.id, p.title || '']));
+    // Colores: los que se usaron la última vez en esta carpeta, si no los
+    // últimos usados en general.
+    let style = getStyleById(folder.reportStyle || leerLocal(LAST_STYLE_KEY) || 'banco').id;
 
     const overlay = document.createElement('div');
     overlay.className = 'export-review';
@@ -111,6 +119,11 @@ export function openExportReviewScreen(photos, folder) {
             </select>
           </div>
           <p class="er-hint" id="er-format-hint"></p>
+          <label for="er-style">Colores del informe</label>
+          <select id="er-style">
+            ${REPORT_STYLES.map((s) => `<option value="${s.id}" ${s.id === style ? 'selected' : ''}>${escapeHTML(s.label)}</option>`).join('')}
+          </select>
+          <p class="er-hint">Para clientes que no son el banco, usa LEN o Neutro. Las fotos y textos quedan iguales.</p>
         </div>
         <div class="er-photo-list" id="er-photo-list"></div>
       </div>
@@ -242,6 +255,11 @@ export function openExportReviewScreen(photos, folder) {
       renderList();
     });
 
+    overlay.querySelector('#er-style').addEventListener('change', (e) => {
+      style = getStyleById(e.target.value).id;
+      try { localStorage.setItem(LAST_STYLE_KEY, style); } catch { /* nada */ }
+    });
+
     formatSelect.addEventListener('change', () => {
       format = getFormatById(formatSelect.value);
       localStorage.setItem(LAST_FORMAT_KEY, format.id);
@@ -291,12 +309,12 @@ export function openExportReviewScreen(photos, folder) {
         }
       }
       if (folder.id) {
-        await updateFolder(folder.id, { reportNumber, reportPeriod: period });
+        await updateFolder(folder.id, { reportNumber, reportPeriod: period, reportStyle: style });
       }
 
       try {
         const blob = await buildObraReportPDF(
-          { obra, reportNumber, period, photos: orderedPhotos, format },
+          { obra, reportNumber, period, photos: orderedPhotos, format, style },
           (pageIndex, totalPages) => {
             btn.textContent = totalPages > 1 ? `Generando página ${pageIndex} de ${totalPages}…` : 'Generando PDF…';
           }

@@ -6,6 +6,33 @@ const GRID_COLS = 2;
 const GRID_ROWS = 4;
 const BANNER_COLOR = [226, 107, 10]; // naranjo del formato "Fotografías Desarrollo de Obras"
 
+// Colores del informe. "banco" es el formato original (naranjo); los otros
+// sirven para mandar el informe a clientes que no son el banco.
+export const REPORT_STYLES = [
+  { id: 'banco', label: 'Naranjo (formato banco)' },
+  { id: 'len', label: 'LEN (azul y amarillo, con logo LEN)' },
+  { id: 'neutro', label: 'Neutro (azul, sin logo)' },
+];
+const LEN_AZUL = [33, 48, 82]; // banda de la plantilla de LEN
+const LEN_AMARILLO = [244, 186, 67];
+const NEUTRO_AZUL = [28, 43, 74]; // azul de Vizor
+const NEUTRO_ACENTO = [242, 169, 59];
+
+export function getStyleById(id) {
+  return REPORT_STYLES.find((s) => s.id === id) || REPORT_STYLES[0];
+}
+
+let logoLenCache = null;
+async function logoLen() {
+  if (!logoLenCache) {
+    logoLenCache = fetch('./icons/logo-len-blanco.png')
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('sin logo'))))
+      .then(blobToDataURL)
+      .catch(() => { logoLenCache = null; return null; });
+  }
+  return logoLenCache;
+}
+
 // Exportadas para reusarlas en protocolPdfExport.js — no vale la pena un
 // archivo aparte solo por estas dos funciones.
 export function getImageDimensions(dataUrl) {
@@ -29,13 +56,58 @@ export function drawContainedImage(doc, dataUrl, dims, boxX, boxY, boxW, boxH, f
   doc.addImage(dataUrl, format, x, y, w, h, undefined, 'MEDIUM');
 }
 
-function drawHeader(doc, { obra, reportNumber, period }, pageW, margin) {
+// Encabezado LEN: banda azul como la de sus documentos (logo blanco a la
+// izquierda, franja diagonal amarilla a la derecha y línea amarilla abajo),
+// con el título adentro; debajo la obra / N° de informe.
+function drawHeaderLen(doc, { obra, reportNumber, period }, pageW, margin, logo) {
   const contentW = pageW - margin * 2;
+  const top = margin;
+  const bandH = 13;
+  doc.setFillColor(...LEN_AZUL);
+  doc.rect(margin, top, contentW, bandH, 'F');
+  doc.setFillColor(...LEN_AMARILLO);
+  const right = margin + contentW;
+  // franja diagonal
+  doc.triangle(right - 20, top + bandH, right - 14, top + bandH, right - 9, top, 'F');
+  doc.triangle(right - 20, top + bandH, right - 9, top, right - 15, top, 'F');
+  // línea inferior hasta la franja
+  doc.rect(margin, top + bandH - 0.9, contentW - 19.5, 0.9, 'F');
+  if (logo) {
+    const h = 7.2;
+    doc.addImage(logo, 'PNG', margin + 3.5, top + (bandH - h) / 2 - 0.3, h * (640 / 201), h, 'logo-len', 'FAST');
+  }
+  doc.setFont(undefined, 'bold');
+  doc.setFontSize(11.5);
+  doc.setTextColor(255, 255, 255);
+  doc.text('FOTOGRAFÍAS DESARROLLO DE OBRAS', margin + contentW / 2 + 6, top + bandH / 2 + 1.6, { align: 'center' });
+
+  let y = top + bandH + 5.5;
+  doc.setFontSize(10);
+  doc.setTextColor(...LEN_AZUL);
+  doc.text(`OBRA: ${obra || 'Sin nombre'}`, margin, y);
+  doc.setFont(undefined, 'normal');
+  doc.text(`Informe de Avance N° ${reportNumber || '-'} de ${period || '-'}`, right, y, { align: 'right' });
+  y += 5;
+
+  doc.setFontSize(8);
+  doc.setTextColor(90);
+  const subtitle = 'Corresponde a fotografías tomadas en terreno durante la visita que representan el avance informado.';
+  const subtitleLines = doc.splitTextToSize(subtitle, contentW);
+  doc.text(subtitleLines, margin + contentW / 2, y, { align: 'center' });
+  doc.setTextColor(0);
+  y += subtitleLines.length * 3.6 + 3;
+  return y;
+}
+
+function drawHeader(doc, { obra, reportNumber, period }, pageW, margin, style = 'banco') {
+  const contentW = pageW - margin * 2;
+  const neutro = style === 'neutro';
   let y = margin + 4;
 
   doc.setFont(undefined, 'bold');
   doc.setFontSize(10);
-  doc.setTextColor(0);
+  if (neutro) doc.setTextColor(...NEUTRO_AZUL);
+  else doc.setTextColor(0);
   doc.text(`OBRA: ${obra || 'Sin nombre'}`, margin, y);
 
   const infoLine = `Informe de Avance N° ${reportNumber || '-'} de ${period || '-'}`;
@@ -43,8 +115,12 @@ function drawHeader(doc, { obra, reportNumber, period }, pageW, margin) {
   doc.text(infoLine, margin + contentW, y, { align: 'right' });
 
   y += 5;
-  doc.setFillColor(...BANNER_COLOR);
+  doc.setFillColor(...(neutro ? NEUTRO_AZUL : BANNER_COLOR));
   doc.rect(margin, y, contentW, 7, 'F');
+  if (neutro) {
+    doc.setFillColor(...NEUTRO_ACENTO);
+    doc.rect(margin, y + 7, contentW, 0.8, 'F');
+  }
   doc.setFont(undefined, 'bold');
   doc.setFontSize(11);
   doc.setTextColor(255, 255, 255);
@@ -75,7 +151,7 @@ function drawHeader(doc, { obra, reportNumber, period }, pageW, margin) {
  * importar la foto), y si es libre usa `photo.title`. `onProgress(pageIndex,
  * totalPages)` es opcional, para mostrar avance en exportaciones grandes.
  */
-export async function buildObraReportPDF({ obra, reportNumber, period, photos, format }, onProgress) {
+export async function buildObraReportPDF({ obra, reportNumber, period, photos, format, style = 'banco' }, onProgress) {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
@@ -90,10 +166,17 @@ export async function buildObraReportPDF({ obra, reportNumber, period, photos, f
   const imageH = 48;
   const captionH = 10;
   const rowH = imageH + captionH;
+  style = getStyleById(style).id;
+  const logo = style === 'len' ? await logoLen() : null;
+  // Color del "Imagen N:" de cada foto.
+  const labelColor = style === 'len' ? LEN_AZUL : style === 'neutro' ? NEUTRO_AZUL : [0, 0, 0];
 
   for (let page = 0; page < totalPages; page++) {
     if (page > 0) doc.addPage();
-    const gridTop = drawHeader(doc, { obra, reportNumber, period }, pageW, margin) + 2;
+    const info = { obra, reportNumber, period };
+    const gridTop = (style === 'len'
+      ? drawHeaderLen(doc, info, pageW, margin, logo)
+      : drawHeader(doc, info, pageW, margin, style)) + 2;
 
     const pagePhotos = photos.slice(page * PHOTOS_PER_PAGE, page * PHOTOS_PER_PAGE + PHOTOS_PER_PAGE);
     for (let i = 0; i < pagePhotos.length; i++) {
@@ -118,7 +201,9 @@ export async function buildObraReportPDF({ obra, reportNumber, period, photos, f
       doc.rect(cellX, capY, colW, captionH);
       doc.setFontSize(8.5);
       doc.setFont(undefined, 'bold');
+      doc.setTextColor(...labelColor);
       doc.text(`Imagen ${imgNumber}:`, cellX + 1.5, capY + 4);
+      doc.setTextColor(0);
       doc.setFont(undefined, 'normal');
       const caption = labelForPhoto(format, i, photo) ?? (photo.title || '');
       const captionLines = doc.splitTextToSize(caption, colW - 3);
@@ -126,6 +211,12 @@ export async function buildObraReportPDF({ obra, reportNumber, period, photos, f
     }
 
     doc.setFontSize(7.5);
+    if (style === 'len') {
+      doc.setFillColor(...LEN_AMARILLO);
+      doc.rect(margin, pageH - 7.5, contentW, 0.5, 'F');
+      doc.setTextColor(...LEN_AZUL);
+      doc.text('LEN Ingeniería', margin, pageH - 4);
+    }
     doc.setTextColor(130);
     doc.text(`Página ${page + 1} de ${totalPages}`, pageW - margin, pageH - 4, { align: 'right' });
     doc.setTextColor(0);

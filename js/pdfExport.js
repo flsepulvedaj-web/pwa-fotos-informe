@@ -11,26 +11,36 @@ const BANNER_COLOR = [226, 107, 10]; // naranjo del formato "Fotografías Desarr
 export const REPORT_STYLES = [
   { id: 'banco', label: 'Naranjo (formato banco)' },
   { id: 'len', label: 'LEN (azul y amarillo, con logo LEN)' },
+  { id: 'vizor', label: 'Vizor (gris oscuro y naranjo, con logo Vizor)' },
   { id: 'neutro', label: 'Neutro (azul, sin logo)' },
 ];
 const LEN_AZUL = [33, 48, 82]; // banda de la plantilla de LEN
 const LEN_AMARILLO = [244, 186, 67];
-const NEUTRO_AZUL = [28, 43, 74]; // azul de Vizor
+const VIZOR_FONDO = [27, 36, 45]; // fondo del ícono de Vizor
+const VIZOR_NARANJO = [255, 76, 2]; // la "V" del logo
+const NEUTRO_AZUL = [28, 43, 74]; // azul de la app
 const NEUTRO_ACENTO = [242, 169, 59];
+
+// Estilos con banda de marca (logo + franja diagonal + línea abajo).
+const MARCAS = {
+  len: { fondo: LEN_AZUL, acento: LEN_AMARILLO, texto: LEN_AZUL, logo: './icons/logo-len-blanco.png', pie: 'LEN Ingeniería' },
+  vizor: { fondo: VIZOR_FONDO, acento: VIZOR_NARANJO, texto: VIZOR_FONDO, logo: './icons/logo-vizor-v.png', pie: 'Vizor Reports' },
+};
 
 export function getStyleById(id) {
   return REPORT_STYLES.find((s) => s.id === id) || REPORT_STYLES[0];
 }
 
-let logoLenCache = null;
-async function logoLen() {
-  if (!logoLenCache) {
-    logoLenCache = fetch('./icons/logo-len-blanco.png')
+const logosCache = new Map();
+function cargarLogo(url) {
+  if (!logosCache.has(url)) {
+    logosCache.set(url, fetch(url)
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('sin logo'))))
       .then(blobToDataURL)
-      .catch(() => { logoLenCache = null; return null; });
+      .then((dataUrl) => getImageDimensions(dataUrl).then((dims) => ({ dataUrl, dims })))
+      .catch(() => { logosCache.delete(url); return null; }));
   }
-  return logoLenCache;
+  return logosCache.get(url);
 }
 
 // Exportadas para reusarlas en protocolPdfExport.js — no vale la pena un
@@ -56,25 +66,39 @@ export function drawContainedImage(doc, dataUrl, dims, boxX, boxY, boxW, boxH, f
   doc.addImage(dataUrl, format, x, y, w, h, undefined, 'MEDIUM');
 }
 
-// Encabezado LEN: banda azul como la de sus documentos (logo blanco a la
-// izquierda, franja diagonal amarilla a la derecha y línea amarilla abajo),
-// con el título adentro; debajo la obra / N° de informe.
-function drawHeaderLen(doc, { obra, reportNumber, period }, pageW, margin, logo) {
+// Encabezado de marca (LEN o Vizor): banda de color como la de los documentos
+// de LEN (logo a la izquierda, franja diagonal de acento a la derecha y línea
+// de acento abajo), con el título adentro; debajo la obra / N° de informe.
+function drawHeaderMarca(doc, { obra, reportNumber, period }, pageW, margin, marca, logo, estilo) {
   const contentW = pageW - margin * 2;
   const top = margin;
   const bandH = 13;
-  doc.setFillColor(...LEN_AZUL);
+  doc.setFillColor(...marca.fondo);
   doc.rect(margin, top, contentW, bandH, 'F');
-  doc.setFillColor(...LEN_AMARILLO);
+  doc.setFillColor(...marca.acento);
   const right = margin + contentW;
   // franja diagonal
   doc.triangle(right - 20, top + bandH, right - 14, top + bandH, right - 9, top, 'F');
   doc.triangle(right - 20, top + bandH, right - 9, top, right - 15, top, 'F');
   // línea inferior hasta la franja
   doc.rect(margin, top + bandH - 0.9, contentW - 19.5, 0.9, 'F');
-  if (logo) {
+  if (logo && estilo === 'vizor') {
+    // La "V" naranja + "VIZOR Reports" en letras.
+    const h = 9;
+    const w = h * (logo.dims.width / logo.dims.height);
+    doc.addImage(logo.dataUrl, 'PNG', margin + 3.5, top + (bandH - h) / 2 - 0.4, w, h, 'logo-vizor', 'FAST');
+    doc.setFont(undefined, 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(255, 255, 255);
+    doc.text('VIZOR', margin + 5 + w, top + bandH / 2 + 0.4);
+    doc.setFont(undefined, 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(170, 176, 184);
+    doc.text('Reports', margin + 5 + w, top + bandH / 2 + 3.6);
+  } else if (logo) {
     const h = 7.2;
-    doc.addImage(logo, 'PNG', margin + 3.5, top + (bandH - h) / 2 - 0.3, h * (640 / 201), h, 'logo-len', 'FAST');
+    const w = h * (logo.dims.width / logo.dims.height);
+    doc.addImage(logo.dataUrl, 'PNG', margin + 3.5, top + (bandH - h) / 2 - 0.3, w, h, 'logo-len', 'FAST');
   }
   doc.setFont(undefined, 'bold');
   doc.setFontSize(11.5);
@@ -83,7 +107,7 @@ function drawHeaderLen(doc, { obra, reportNumber, period }, pageW, margin, logo)
 
   let y = top + bandH + 5.5;
   doc.setFontSize(10);
-  doc.setTextColor(...LEN_AZUL);
+  doc.setTextColor(...marca.texto);
   doc.text(`OBRA: ${obra || 'Sin nombre'}`, margin, y);
   doc.setFont(undefined, 'normal');
   doc.text(`Informe de Avance N° ${reportNumber || '-'} de ${period || '-'}`, right, y, { align: 'right' });
@@ -167,15 +191,16 @@ export async function buildObraReportPDF({ obra, reportNumber, period, photos, f
   const captionH = 10;
   const rowH = imageH + captionH;
   style = getStyleById(style).id;
-  const logo = style === 'len' ? await logoLen() : null;
+  const marca = MARCAS[style] || null;
+  const logo = marca ? await cargarLogo(marca.logo) : null;
   // Color del "Imagen N:" de cada foto.
-  const labelColor = style === 'len' ? LEN_AZUL : style === 'neutro' ? NEUTRO_AZUL : [0, 0, 0];
+  const labelColor = marca ? marca.texto : style === 'neutro' ? NEUTRO_AZUL : [0, 0, 0];
 
   for (let page = 0; page < totalPages; page++) {
     if (page > 0) doc.addPage();
     const info = { obra, reportNumber, period };
-    const gridTop = (style === 'len'
-      ? drawHeaderLen(doc, info, pageW, margin, logo)
+    const gridTop = (marca
+      ? drawHeaderMarca(doc, info, pageW, margin, marca, logo, style)
       : drawHeader(doc, info, pageW, margin, style)) + 2;
 
     const pagePhotos = photos.slice(page * PHOTOS_PER_PAGE, page * PHOTOS_PER_PAGE + PHOTOS_PER_PAGE);
@@ -211,11 +236,11 @@ export async function buildObraReportPDF({ obra, reportNumber, period, photos, f
     }
 
     doc.setFontSize(7.5);
-    if (style === 'len') {
-      doc.setFillColor(...LEN_AMARILLO);
+    if (marca) {
+      doc.setFillColor(...marca.acento);
       doc.rect(margin, pageH - 7.5, contentW, 0.5, 'F');
-      doc.setTextColor(...LEN_AZUL);
-      doc.text('LEN Ingeniería', margin, pageH - 4);
+      doc.setTextColor(...marca.texto);
+      doc.text(marca.pie, margin, pageH - 4);
     }
     doc.setTextColor(130);
     doc.text(`Página ${page + 1} de ${totalPages}`, pageW - margin, pageH - 4, { align: 'right' });

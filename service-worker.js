@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v177';
+const CACHE_VERSION = 'v178';
 const CACHE_NAME = `fotos-informe-shell-${CACHE_VERSION}`;
 
 const APP_SHELL = [
@@ -109,6 +109,7 @@ const APP_SHELL = [
   './icons/icon-maskable-512.png',
   './icons/watermark-logo.png',
   './icons/logo-len-blanco.png',
+  './icons/logo-vizor-v.png',
 ];
 
 self.addEventListener('install', (event) => {

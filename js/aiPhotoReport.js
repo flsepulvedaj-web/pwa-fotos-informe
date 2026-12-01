@@ -1,4 +1,5 @@
-import { getChildFolders, getPhotoCountByFolderRecursive, getPhotoGroupsRecursive } from './db.js';
+import { getChildFolders, getPhotoCountByFolderRecursive, getPhotoGroupsRecursive, updateFolder } from './db.js';
+import { REPORT_STYLES, getStyleById } from './pdfExport.js';
 import { downscaleImageBlob, blobToDataURL, escapeHTML, toast, confirmDialog } from './utils.js';
 import { signIn } from './googleDrive.js';
 import { openExportReviewScreen } from './views/exportView.js';
@@ -148,7 +149,8 @@ function showLoadingOverlay(message) {
   return overlay;
 }
 
-function summarySheet({ folderName, rows, facadeTotal, facadeUsable, facadeShown, failedBatches }) {
+/** Devuelve el estilo de colores elegido, o null si se canceló. */
+function summarySheet({ folderName, rows, facadeTotal, facadeUsable, facadeShown, failedBatches, estiloInicial }) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
@@ -167,6 +169,11 @@ function summarySheet({ folderName, rows, facadeTotal, facadeUsable, facadeShown
           ${rowsHTML}
         </ul>
         <p class="modal-message">Total: ${total} fotos. En la pantalla siguiente puedes quitar o cambiar las que quieras.</p>
+        <label class="ai-estilo">Colores del informe
+          <select id="ai-estilo">
+            ${REPORT_STYLES.map((st) => `<option value="${st.id}" ${st.id === estiloInicial ? 'selected' : ''}>${escapeHTML(st.label)}</option>`).join('')}
+          </select>
+        </label>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" data-action="cancel">Cancelar</button>
           <button type="button" class="btn btn-primary" data-action="confirm">Armar informe</button>
@@ -180,9 +187,9 @@ function summarySheet({ folderName, rows, facadeTotal, facadeUsable, facadeShown
       resolve(result);
     }
     overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) cleanup(false);
+      if (e.target === overlay) cleanup(null);
       const btn = e.target.closest('[data-action]');
-      if (btn) cleanup(btn.dataset.action === 'confirm');
+      if (btn) cleanup(btn.dataset.action === 'confirm' ? overlay.querySelector('#ai-estilo').value : null);
     });
   });
 }
@@ -260,15 +267,21 @@ export async function openAutoPhotoReportFlow(folder) {
   rows.sort((a, b) => Number(a.shown % 8 !== 0) - Number(b.shown % 8 !== 0));
   for (const r of rows) folderPhotos.push(r.photos);
 
-  const confirmed = await summarySheet({
+  let ultimoEstilo = null;
+  try { ultimoEstilo = localStorage.getItem('export-last-style'); } catch { /* nada */ }
+  const estilo = await summarySheet({
     folderName: folder.name,
     rows,
     facadeTotal: facades.length,
     facadeUsable: usableFacades.length,
     facadeShown: facadeShown.length,
     failedBatches,
+    estiloInicial: getStyleById(folder.reportStyle || ultimoEstilo || 'banco').id,
   });
-  if (!confirmed) return;
+  if (!estilo) return;
+  // Se recuerda en la carpeta de la obra para la próxima vez.
+  try { localStorage.setItem('export-last-style', estilo); } catch { /* nada */ }
+  if (folder.id && folder.reportStyle !== estilo) await updateFolder(folder.id, { reportStyle: estilo });
 
   // Cada bloque (Fachada y cada carpeta) parte en una hoja nueva: el informe
   // pone 8 fotos por hoja seguidas, así que a los bloques que no completan 8
@@ -286,7 +299,7 @@ export async function openAutoPhotoReportFlow(folder) {
   });
 
   localStorage.setItem(LAST_FORMAT_KEY, 'libre');
-  await openExportReviewScreen(finalPhotos, { name: folder.name, reportNumber: '', reportPeriod: '' });
+  await openExportReviewScreen(finalPhotos, { name: folder.name, reportNumber: '', reportPeriod: '', reportStyle: estilo });
 }
 
 /** Imagen blanca 4:3 para rellenar casilleros vacíos de una hoja. */

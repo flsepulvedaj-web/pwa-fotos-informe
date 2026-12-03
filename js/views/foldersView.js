@@ -26,7 +26,7 @@ import {
   signIn,
   isSignedIn,
 } from '../googleDrive.js';
-import { trySync, syncDriveTreeRecursive, deduplicatePhotosRecursive, createMatchingDriveFolder, queuePhotosForNewDriveLink, movePhotosToFolder, getLastUploadError } from '../sync.js';
+import { trySync, syncDriveTreeRecursive, deduplicatePhotosRecursive, findIdenticalDrivePhotos, moveIdenticalDrivePhotos, createMatchingDriveFolder, queuePhotosForNewDriveLink, movePhotosToFolder, getLastUploadError } from '../sync.js';
 import { isAiAvanceGroup, openAiAvanceFlow, openAiAvanceMultiFlow, openSameAdvanceMultiFlow } from '../aiAvance.js';
 import { isPhotoReportGroup, openAutoPhotoReportFlow } from '../aiPhotoReport.js';
 import { isAdmin } from '../permissions.js';
@@ -690,9 +690,7 @@ export async function renderFoldersView(container, folderId) {
       await openAutoPhotoReportFlow(folder);
       renderFoldersView(container, folderId);
     } else if (action === 'dedupe') {
-      toast('Buscando duplicados…');
-      const removed = await deduplicatePhotosRecursive(folder.id);
-      toast(removed ? `Se quitaron ${removed} foto(s) duplicada(s).` : 'No había fotos duplicadas.');
+      await openDedupeFlow(folder);
       renderFoldersView(container, folderId);
     } else if (action === 'delete') {
       const ok = await confirmDialog(
@@ -863,4 +861,60 @@ async function folderPickerDialog(excludeId) {
       if (item) cleanup(item.dataset.folderId);
     });
   });
+}
+
+function openBusyDialog(message) {
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.innerHTML = '<div class="modal" role="status"><p class="modal-message"></p></div>';
+  const text = overlay.querySelector('.modal-message');
+  text.textContent = message;
+  document.body.appendChild(overlay);
+  return { set: (m) => { text.textContent = m; }, close: () => overlay.remove() };
+}
+
+/**
+ * "Quitar fotos duplicadas": primero saca las repetidas que son solo de la app
+ * (mismo archivo de Drive anotado dos veces) y después busca en Drive copias
+ * exactas del mismo archivo, que se mueven aparte solo si se confirma.
+ */
+async function openDedupeFlow(folder) {
+  const removedLocal = await deduplicatePhotosRecursive(folder.id);
+  const localMsg = removedLocal ? `Se quitaron ${removedLocal} foto(s) duplicada(s) de la app. ` : '';
+  if (!navigator.onLine) {
+    toast(localMsg + 'Sin señal: no se pudo revisar Drive.');
+    return;
+  }
+  let busy = null;
+  try {
+    if (!isSignedIn()) await signIn();
+    busy = openBusyDialog('Revisando las fotos en Drive…');
+    const found = await findIdenticalDrivePhotos(folder, (r) => {
+      busy.set(`Revisando Drive… ${r.scannedPhotos} fotos en ${r.scannedFolders} carpetas, ${r.extraCount} repetidas.`);
+    });
+    busy.close();
+    if (!found.extraCount) {
+      toast(localMsg + `Revisé ${found.scannedPhotos} fotos en Drive: no hay copias idénticas.`);
+      return;
+    }
+    const detail = found.groups.map((g) => `• ${g.label}: ${g.extras.length}`).join('\n');
+    const ok = await confirmDialog(
+      `Revisé ${found.scannedPhotos} fotos y hay ${found.extraCount} copias exactas de más:\n\n${detail}\n\nSe deja 1 de cada foto. Las copias se mueven a la carpeta "Fotos repetidas (Vizor)" de tu Drive; no se borra nada.`,
+      'Mover copias'
+    );
+    if (!ok) return;
+    busy = openBusyDialog('Moviendo las copias…');
+    const result = await moveIdenticalDrivePhotos(folder, found, (p) => {
+      busy.set(`Moviendo las copias… ${p.moved} de ${p.total}. No cierres la app.`);
+    });
+    busy.close();
+    const problem = result.failed
+      ? `\n\nNo se pudieron mover ${result.failed + result.pending}. Motivo: ${(result.firstError || '').slice(0, 200)}`
+      : '';
+    await confirmDialog(`Listo: se movieron ${result.moved} copias a "${result.folderName}".${problem}`, 'Entendido');
+  } catch (err) {
+    busy?.close();
+    console.error('Error quitando fotos duplicadas:', err);
+    await confirmDialog(`No se pudo terminar: ${(err.message || String(err)).slice(0, 200)}`, 'Entendido');
+  }
 }

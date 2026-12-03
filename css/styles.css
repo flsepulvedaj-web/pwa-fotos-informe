@@ -3612,3 +3612,10 @@ button {
 
 .ai-estilo { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600; margin: 4px 0 12px; }
 .ai-estilo select { font-weight: 400; padding: 8px; border-radius: 8px; border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); font-size: 15px; }
+
+/* Avisos con lista (ej. fotos repetidas por carpeta): respeta los saltos de línea. */
+.modal-message.modal-message-lines {
+  white-space: pre-line;
+  max-height: 60vh;
+  overflow-y: auto;
+}

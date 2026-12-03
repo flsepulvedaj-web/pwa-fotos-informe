@@ -1,5 +1,5 @@
 import { ROOT_ID, getPendingUploads, getFolder, getChildFolders, createFolder, updateFolder, updatePhoto, getPhotosByFolder, addPhoto, deletePhoto, deleteFolderRecursive, getPhoto, getContentDirtyPhotos } from './db.js';
-import { uploadFile, listDriveFolders, createDriveFolder, listDriveFiles, downloadDriveFile, isSignedIn, updateFileContent, moveDriveFile } from './googleDrive.js';
+import { uploadFile, listDriveFolders, createDriveFolder, listDriveFiles, downloadDriveFile, isSignedIn, updateFileContent, moveDriveFile, listDriveImagesWithHash } from './googleDrive.js';
 import { rotateImageBlob } from './utils.js';
 
 let syncing = false;
@@ -602,6 +602,112 @@ export async function deduplicatePhotosRecursive(folderId) {
   }
   await processFolder(folderId);
   return removed;
+}
+
+// Donde van a parar las copias repetidas: una carpeta en la raíz del Drive de
+// quien limpia, fuera de las obras, para que la sincronización no las vuelva a
+// bajar. Se mueven, nunca se borran.
+const REPEATED_ROOT_NAME = 'Fotos repetidas (Vizor)';
+
+async function collectLocalPhotosRecursive(folderId, acc = []) {
+  acc.push(...(await getPhotosByFolder(folderId)));
+  for (const child of await getChildFolders(folderId)) {
+    await collectLocalPhotosRecursive(child.id, acc);
+  }
+  return acc;
+}
+
+/**
+ * Busca en Drive (carpeta enlazada y todas sus subcarpetas) las fotos que son
+ * exactamente el mismo archivo (misma huella md5) DENTRO de una misma carpeta.
+ * No mueve nada: devuelve qué se dejaría y qué sobra.
+ */
+export async function findIdenticalDrivePhotos(folder, onProgress) {
+  // Si una de las copias tiene título u observación puestos en la app, es esa
+  // la que se deja.
+  const annotated = new Set(
+    (await collectLocalPhotosRecursive(folder.id))
+      .filter((p) => p.driveFileId && (p.title || p.note))
+      .map((p) => p.driveFileId)
+  );
+  const result = { scannedPhotos: 0, scannedFolders: 0, extraCount: 0, groups: [] };
+
+  async function walk(driveId, pathNames) {
+    const [files, subfolders] = await Promise.all([listDriveImagesWithHash(driveId), listDriveFolders(driveId)]);
+    result.scannedFolders++;
+    result.scannedPhotos += files.length;
+    const byHash = new Map();
+    for (const f of files) {
+      if (!f.md5Checksum) continue;
+      const key = `${f.md5Checksum}-${f.size}`;
+      if (!byHash.has(key)) byHash.set(key, []);
+      byHash.get(key).push(f);
+    }
+    const extras = [];
+    for (const copies of byHash.values()) {
+      if (copies.length < 2) continue;
+      copies.sort((a, b) => (a.createdTime || '').localeCompare(b.createdTime || ''));
+      const keep = copies.find((c) => annotated.has(c.id)) || copies[0];
+      extras.push(...copies.filter((c) => c !== keep));
+    }
+    if (extras.length) {
+      result.groups.push({ driveFolderId: driveId, label: pathNames.join(' - ') || folder.name, extras });
+      result.extraCount += extras.length;
+    }
+    if (onProgress) onProgress(result);
+    for (const sub of subfolders) {
+      await walk(sub.id, [...pathNames, sub.name]);
+    }
+  }
+
+  await walk(folder.driveFolderId, []);
+  result.groups.sort((a, b) => a.label.localeCompare(b.label, 'es', { numeric: true }));
+  return result;
+}
+
+async function getOrCreateDriveSubfolder(parentId, name) {
+  const existing = (await listDriveFolders(parentId)).find((f) => f.name === name);
+  return existing || createDriveFolder(parentId, name);
+}
+
+/**
+ * Mueve las copias que encontró findIdenticalDrivePhotos a "Fotos repetidas
+ * (Vizor)", separadas por carpeta de origen para poder devolverlas, y saca de
+ * la app las que se movieron.
+ */
+export async function moveIdenticalDrivePhotos(folder, found, onProgress) {
+  const repeatedRoot = await getOrCreateDriveSubfolder('root', REPEATED_ROOT_NAME);
+  const today = new Date().toLocaleDateString('sv-SE');
+  const batch = await getOrCreateDriveSubfolder(repeatedRoot.id, `${folder.name} ${today}`);
+  const movedIds = new Set();
+  let failed = 0;
+  let failedInARow = 0;
+  let firstError = null;
+
+  for (const group of found.groups) {
+    // Sin permiso para mover, no tiene sentido insistir con cientos de fotos.
+    if (failedInARow >= 5) break;
+    const target = await getOrCreateDriveSubfolder(batch.id, group.label);
+    for (const file of group.extras) {
+      if (failedInARow >= 5) break;
+      try {
+        await moveDriveFile(file.id, group.driveFolderId, target.id);
+        movedIds.add(file.id);
+        failedInARow = 0;
+      } catch (err) {
+        console.error(`No se pudo mover "${file.name}":`, err);
+        failed++;
+        failedInARow++;
+        firstError = firstError || err.message || String(err);
+      }
+      if (onProgress) onProgress({ moved: movedIds.size, total: found.extraCount });
+    }
+  }
+
+  for (const p of await collectLocalPhotosRecursive(folder.id)) {
+    if (p.driveFileId && movedIds.has(p.driveFileId)) await deletePhoto(p.id);
+  }
+  return { moved: movedIds.size, failed, pending: found.extraCount - movedIds.size - failed, firstError, folderName: REPEATED_ROOT_NAME };
 }
 
 /**

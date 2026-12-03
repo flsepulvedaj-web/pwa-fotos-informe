@@ -188,7 +188,7 @@ export function confirmDialog(message, confirmLabel = 'Eliminar') {
     overlay.className = 'modal-overlay';
     overlay.innerHTML = `
       <div class="modal" role="alertdialog" aria-modal="true">
-        <p class="modal-message">${escapeHTML(message)}</p>
+        <p class="modal-message${/[\r\n]/.test(message) ? ' modal-message-lines' : ''}">${escapeHTML(message)}</p>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" data-action="cancel">Cancelar</button>
           <button type="button" class="btn ${/eliminar|borrar|reiniciar|quitar|restablecer/i.test(confirmLabel) ? 'btn-danger' : 'btn-primary'}" data-action="confirm">${escapeHTML(confirmLabel)}</button>

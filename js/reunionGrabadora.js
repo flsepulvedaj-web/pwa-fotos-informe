@@ -71,6 +71,86 @@ export function silenciarMicrofono(silenciar) {
   avisar();
 }
 
+// ---- Anti-eco ----
+// Sin audífonos, el micrófono también capta lo que suena por los parlantes: la voz
+// de los demás queda grabada dos veces (directo del sistema y, un poco después, por
+// el micrófono) y eso suena a eco. Mientras habla la reunión se baja el micrófono,
+// salvo que tú hables claramente más fuerte que ese rebote (cuando hablan los dos).
+// Corre en el hilo de audio (AudioWorklet), que el navegador no frena cuando la
+// pestaña de Vizor está atrás de Teams.
+const ANTI_ECO_WORKLET = `
+class AntiEco extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.envSis = 0; this.envMic = 0;
+    this.acople = 0.3;    // cuánto del audio de la reunión llega al micrófono (se va aprendiendo)
+    // Lo más fuerte que sonó la reunión en el último ~0,4 s: el rebote llega con
+    // retraso (parlante, sala), así que se compara contra eso y no contra el instante.
+    this.picos = new Float32Array(Math.ceil(0.4 * sampleRate / 128));
+    this.iPico = 0;
+    this.gan = 1;
+    this.bloques = 0; this.bajos = 0;
+  }
+  process(inputs, outputs) {
+    const mic = inputs[0][0];
+    const sis = inputs[1] && inputs[1][0];
+    const out = outputs[0][0];
+    if (!out) return true;
+    if (!mic) { out.fill(0); return true; }
+    const n = mic.length;
+    let eS = 0, eM = 0;
+    for (let i = 0; i < n; i++) { eM += mic[i] * mic[i]; if (sis) eS += sis[i] * sis[i]; }
+    const rmsS = Math.sqrt(eS / n), rmsM = Math.sqrt(eM / n);
+    // Envolventes: suben rápido y bajan lento (~300 ms), así el retraso del rebote no importa.
+    const sube = 0.5, baja = Math.exp(-n / (0.3 * sampleRate));
+    this.envSis = rmsS > this.envSis ? this.envSis + (rmsS - this.envSis) * sube : this.envSis * baja;
+    this.envMic = rmsM > this.envMic ? this.envMic + (rmsM - this.envMic) * sube : this.envMic * baja;
+    this.picos[this.iPico] = this.envSis;
+    this.iPico = (this.iPico + 1) % this.picos.length;
+    let sisReciente = 0;
+    for (let i = 0; i < this.picos.length; i++) if (this.picos[i] > sisReciente) sisReciente = this.picos[i];
+    const reunionHabla = sisReciente > 0.004; // ~ -48 dB
+    let bajar = false;
+    if (reunionHabla) {
+      const esperado = sisReciente * this.acople;
+      // Aprende el acople: baja rápido, sube lento (si tú hablas, no lo infla).
+      const razon = this.envMic / sisReciente;
+      if (razon < this.acople) this.acople += (razon - this.acople) * 0.004;
+      else if (razon < this.acople * 3) this.acople += (razon - this.acople) * 0.0008;
+      this.acople = Math.min(2, Math.max(0.005, this.acople));
+      const tuHablas = this.envMic > esperado * 2 && this.envMic > 0.006;
+      bajar = !tuHablas;
+    }
+    const objetivo = bajar ? 0.08 : 1;
+    const paso = objetivo < this.gan ? 0.35 : 0.02; // baja al tiro, vuelve suave
+    for (let i = 0; i < n; i++) {
+      this.gan += (objetivo - this.gan) * paso / n * 4;
+      out[i] = mic[i] * this.gan;
+    }
+    this.bloques++; if (bajar) this.bajos++;
+    if (this.bloques % 375 === 0) this.port.postMessage({ acople: this.acople, bajos: this.bajos / this.bloques });
+    return true;
+  }
+}
+registerProcessor('anti-eco', AntiEco);
+`;
+
+/** Devuelve el nodo anti-eco (entrada 0: micrófono, entrada 1: reunión) o null si el navegador no puede. */
+async function crearAntiEco(ctx) {
+  if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') return null;
+  const url = URL.createObjectURL(new Blob([ANTI_ECO_WORKLET], { type: 'application/javascript' }));
+  try {
+    await ctx.audioWorklet.addModule(url);
+    return new AudioWorkletNode(ctx, 'anti-eco', { numberOfInputs: 2, numberOfOutputs: 1, outputChannelCount: [1] });
+  } catch (err) {
+    console.error('No se pudo activar el anti-eco; se graba igual sin él:', err);
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+export const _crearAntiEcoParaPruebas = crearAntiEco;
+
 function tipoDeAudio() {
   const opciones = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
   return opciones.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || '';
@@ -140,17 +220,25 @@ export async function iniciarGrabacion(reunion, { modo = 'pc', soloMicrofono = f
   // grabación (silenciarse en Teams no afecta a Vizor; son cosas distintas).
   const volumenMic = ctx.createGain();
   srcMic.connect(volumenMic);
-  volumenMic.connect(analizadorMic);
-  volumenMic.connect(destino);
 
   let analizadorSistema = null;
+  let antiEco = null;
   if (pantalla) {
     const srcSistema = ctx.createMediaStreamSource(new MediaStream(pantalla.getAudioTracks()));
     analizadorSistema = ctx.createAnalyser();
     analizadorSistema.fftSize = 1024;
     srcSistema.connect(analizadorSistema);
     srcSistema.connect(destino);
+    antiEco = await crearAntiEco(ctx);
+    if (antiEco) {
+      volumenMic.connect(antiEco, 0, 0);
+      srcSistema.connect(antiEco, 0, 1);
+    }
   }
+  // Las barritas muestran el micrófono tal como queda grabado (ya sin el rebote).
+  const salidaMic = antiEco || volumenMic;
+  salidaMic.connect(analizadorMic);
+  salidaMic.connect(destino);
   if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
 
   // Si la reunión ya tenía partes (se grabó antes o se interrumpió), se sigue numerando desde ahí.
@@ -170,6 +258,7 @@ export async function iniciarGrabacion(reunion, { modo = 'pc', soloMicrofono = f
     analizadorMic,
     analizadorSistema,
     volumenMic,
+    antiEco,
     micSilenciado: false,
     conAudioSistema: !!pantalla,
     sistemaTerminado: false,

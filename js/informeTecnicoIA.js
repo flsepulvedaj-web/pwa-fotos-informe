@@ -127,6 +127,31 @@ export async function prepararDocumentos(archivos, alAvanzar = () => {}) {
   return { documentos, omitidos };
 }
 
+/**
+ * Contenido del mensaje para la IA: los documentos, los textos de ejemplo del
+ * IT modelo y los datos del encargo. El servidor lo reenvía tal cual (no lo abre).
+ */
+function armarContenido({ informe, documentos, omitidos, ejemplos, faltanEnCarpeta }) {
+  const contenido = documentos.map((d) => {
+    const title = `${d.nombre}${d.tipo ? ` (${d.tipo})` : ''}`;
+    return d.pdf
+      ? { type: 'document', title, source: { type: 'base64', media_type: 'application/pdf', data: d.pdf } }
+      : { type: 'document', title, source: { type: 'text', media_type: 'text/plain', data: d.texto || '(vacío)' } };
+  });
+  const textoEjemplos = (ejemplos || [])
+    .map((e) => `<ejemplo seccion="${e.clave}" titulo="${e.titulo}">\n${e.texto}\n</ejemplo>`).join('\n');
+  const datos = [
+    `N° de informe: ${informe.numero || 'por definir'}`,
+    `Nombre del proyecto según la carpeta: ${informe.nombre || 'por definir'}`,
+    `Fecha del informe: ${new Date().toLocaleDateString('es-CL')}`,
+    omitidos.length ? `Archivos de la carpeta que NO se pudieron leer (considéralos al listar faltantes): ${omitidos.join('; ')}` : '',
+    faltanEnCarpeta.length ? `Documentos obligatorios que no vienen en la carpeta: ${faltanEnCarpeta.join('; ')}` : '',
+  ].filter(Boolean).join('\n');
+  contenido.push({ type: 'text', text: `<ejemplos_de_estilo>\n${textoEjemplos || '(sin ejemplos)'}\n</ejemplos_de_estilo>` });
+  contenido.push({ type: 'text', text: `<datos_del_encargo>\n${datos}\n</datos_del_encargo>\n\nLee todos los antecedentes y prepara los datos y textos del IT en el formato indicado.` });
+  return contenido;
+}
+
 /** Lee el streaming de la IA (SSE de Anthropic) y devuelve el texto completo de la respuesta. */
 async function leerStreaming(res, alAvanzar) {
   const lector = res.body.getReader();
@@ -188,15 +213,7 @@ export async function pedirInformeIA({ informe, documentos, omitidos, ejemplos, 
     res = await fetch(IT_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
-        numero: informe.numero || '',
-        nombre: informe.nombre || '',
-        fecha: new Date().toLocaleDateString('es-CL'),
-        ejemplos,
-        documentos,
-        omitidos,
-        faltanEnCarpeta,
-      }),
+      body: JSON.stringify(armarContenido({ informe, documentos, omitidos, ejemplos, faltanEnCarpeta })),
     });
   } catch (err) {
     clearInterval(reloj);

@@ -3643,3 +3643,17 @@ button {
 .it-archivo-nombre { flex: 1 1 220px; text-align: left; overflow-wrap: anywhere; }
 .it-archivo-meta { font-size: 0.85em; color: var(--color-text-muted); }
 .it-tipo { max-width: 100%; padding: 4px; }
+
+/* Informes técnicos, etapa 2: IT modelo, lectura con IA y revisión */
+.it-modelo-actual { margin: 0 0 10px; }
+.it-progreso { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: rgba(37, 99, 235, 0.08); font-size: 0.92em; }
+.it-dudas { margin: 0 0 10px; padding-left: 20px; display: grid; gap: 4px; }
+.it-detalle { margin-top: 10px; border-top: 1px solid var(--color-border, #e3e6ec); padding-top: 8px; }
+.it-detalle summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.it-detalle h4 { margin: 14px 0 6px; font-size: 0.95em; }
+.it-datos { display: grid; grid-template-columns: minmax(110px, 38%) 1fr; gap: 4px 10px; margin: 0; font-size: 0.92em; }
+.it-datos dt { color: var(--color-text-muted); }
+.it-datos dd { margin: 0; overflow-wrap: anywhere; }
+.it-vacio { color: var(--color-text-muted); font-style: italic; }
+.it-texto { margin: 0 0 8px; font-size: 0.92em; line-height: 1.45; text-align: justify; }
+.it-texto-completar { background: rgba(232, 178, 30, 0.16); border-radius: 6px; padding: 4px 6px; }

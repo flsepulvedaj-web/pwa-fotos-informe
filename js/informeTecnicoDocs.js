@@ -73,7 +73,8 @@ export function esArchivoBasura(nombre) {
 export function avisoFormato(nombre) {
   const ext = (nombre.split('.').pop() || '').toLowerCase();
   if (ext === 'doc') return 'Word antiguo (.doc): Vizor no lo puede leer. Guárdalo como PDF o .docx, o pídelo así.';
-  if (ext === 'ppt' || ext === 'pptx') return 'PowerPoint: por ahora no se lee. Si es un plano, mejor en PDF.';
+  if (ext === 'ppt') return 'PowerPoint antiguo (.ppt): Vizor no lo puede leer. Mejor en PDF.';
+  if (ext === 'pptx') return 'PowerPoint: Vizor lee solo el texto. Si es un plano, mejor en PDF.';
   if (ext === 'dwg') return 'AutoCAD: para el informe se necesita en PDF.';
   if (ext === 'rar' || ext === 'zip' || ext === '7z') return 'Comprimido: descomprímelo y sube los archivos.';
   return '';
@@ -96,15 +97,19 @@ export function revisarAntecedentes(archivos) {
   return { items, faltanObligatorios, otros: porTipo.get('otro') || [] };
 }
 
-/** Texto listo para copiar y mandarle a la inmobiliaria. */
-export function mensajeFaltantes(informe, revision) {
+/**
+ * Texto listo para copiar y mandarle a la inmobiliaria.
+ * extras = otras cosas que pedir (las que detecta Vizor al leer los documentos).
+ */
+export function mensajeFaltantes(informe, revision, extras = []) {
   const pedir = revision.items.filter((i) => i.estado !== 'ok' && (i.obligatorio || i.id === 'modificacion'));
-  if (!pedir.length) return '';
+  if (!pedir.length && !extras.length) return '';
   const lineas = pedir.map((i) => {
     if (i.estado === 'ilegible') return `- ${i.pedir} (lo que nos enviaron viene en un formato que no podemos abrir; por favor en PDF)`;
     if (i.id === 'modificacion') return `- ${i.pedir} (si no hay, por favor confirmarlo)`;
     return `- ${i.pedir}`;
   });
+  for (const e of extras) lineas.push(`- ${e}`);
   const proyecto = informe.nombre ? ` del proyecto ${informe.nombre}` : '';
   return `Estimados:\n\nPara elaborar el informe técnico${proyecto} necesitamos los siguientes antecedentes:\n\n${lineas.join('\n')}\n\nQuedamos atentos. Saludos.`;
 }

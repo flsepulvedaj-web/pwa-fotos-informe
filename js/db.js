@@ -1,7 +1,7 @@
 import { uuid } from './utils.js';
 
 const DB_NAME = 'fotos-informe-db';
-const DB_VERSION = 13;
+const DB_VERSION = 14;
 
 // IndexedDB no permite `null`/`undefined` como clave de índice: los registros
 // con ese valor simplemente no se indexan. Usamos '' como id de la carpeta
@@ -201,6 +201,16 @@ function openDB() {
       if (!db.objectStoreNames.contains('reunionPartes')) {
         const partes = db.createObjectStore('reunionPartes', { keyPath: 'id' });
         partes.createIndex('by_reunionId', 'reunionId', { unique: false });
+      }
+
+      // Informes técnicos de Banco (v14): cada informe y los archivos de su
+      // carpeta de antecedentes (aparte, para no cargar todos los blobs al listar).
+      if (!db.objectStoreNames.contains('informesTecnicos')) {
+        db.createObjectStore('informesTecnicos', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('informeTecnicoArchivos')) {
+        const archivos = db.createObjectStore('informeTecnicoArchivos', { keyPath: 'id' });
+        archivos.createIndex('by_informeId', 'informeId', { unique: false });
       }
     };
 
@@ -1659,4 +1669,68 @@ export async function updateReunionParte(id, changes) {
   Object.assign(parte, changes);
   await wrap(store.put(parte));
   return parte;
+}
+
+// ---------- Informes técnicos (Banco) ----------
+
+export async function createInformeTecnico({ numero = '', nombre = '', carpeta = '' }) {
+  const store = await tx('informesTecnicos', 'readwrite');
+  const now = Date.now();
+  const informe = { id: uuid(), numero, nombre, carpeta, createdAt: now, updatedAt: now };
+  await wrap(store.put(informe));
+  return informe;
+}
+
+export async function getInformeTecnico(id) {
+  const store = await tx('informesTecnicos', 'readonly');
+  return wrap(store.get(id));
+}
+
+export async function getAllInformesTecnicos() {
+  const store = await tx('informesTecnicos', 'readonly');
+  const all = await wrap(store.getAll());
+  return all.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function updateInformeTecnico(id, changes) {
+  const store = await tx('informesTecnicos', 'readwrite');
+  const informe = await wrap(store.get(id));
+  if (!informe) return null;
+  Object.assign(informe, changes, { updatedAt: Date.now() });
+  await wrap(store.put(informe));
+  return informe;
+}
+
+/** Guarda los archivos de la carpeta de antecedentes (con su contenido). */
+export async function addInformeTecnicoArchivos(informeId, archivos) {
+  const store = await tx('informeTecnicoArchivos', 'readwrite');
+  const guardados = archivos.map((a) => ({ id: uuid(), informeId, addedAt: Date.now(), ...a }));
+  for (const a of guardados) await wrap(store.put(a));
+  return guardados;
+}
+
+export async function getInformeTecnicoArchivos(informeId) {
+  const store = await tx('informeTecnicoArchivos', 'readonly');
+  const all = await wrap(store.index('by_informeId').getAll(informeId));
+  return all.sort((a, b) => a.ruta.localeCompare(b.ruta, 'es', { numeric: true }));
+}
+
+export async function updateInformeTecnicoArchivo(id, changes) {
+  const store = await tx('informeTecnicoArchivos', 'readwrite');
+  const archivo = await wrap(store.get(id));
+  if (!archivo) return null;
+  Object.assign(archivo, changes);
+  await wrap(store.put(archivo));
+  return archivo;
+}
+
+export async function deleteInformeTecnicoArchivo(id) {
+  const store = await tx('informeTecnicoArchivos', 'readwrite');
+  await wrap(store.delete(id));
+}
+
+export async function deleteInformeTecnico(id) {
+  for (const a of await getInformeTecnicoArchivos(id)) await deleteInformeTecnicoArchivo(a.id);
+  const store = await tx('informesTecnicos', 'readwrite');
+  await wrap(store.delete(id));
 }

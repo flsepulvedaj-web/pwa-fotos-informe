@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v181';
+const CACHE_VERSION = 'v182';
 const CACHE_NAME = `fotos-informe-shell-${CACHE_VERSION}`;
 
 const APP_SHELL = [
@@ -101,6 +101,8 @@ const APP_SHELL = [
   './js/views/bancoHomeView.js',
   './js/views/proyectosHomeView.js',
   './js/views/tasacionHomeView.js',
+  './js/views/informeTecnicoView.js',
+  './js/informeTecnicoDocs.js',
   './js/views/tasacionEstudioView.js',
   './vendor/jspdf.umd.min.js',
   './vendor/xlsx.full.min.js',

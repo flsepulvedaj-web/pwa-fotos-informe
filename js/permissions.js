@@ -37,6 +37,8 @@ export const APP_MODULES = [
   // construcción de arriba — permiso propio porque no tiene sentido para
   // el equipo de terreno.
   { id: 'estudio-mercado', title: 'Estudio de mercado', desc: 'Defensa de tasación: mercado por tipología, plano y comparables' },
+  // Informes técnicos del banco (IT de ITAU) a partir de la carpeta de antecedentes del proyecto.
+  { id: 'informes-tecnicos', title: 'Informes técnicos', desc: 'IT del banco a partir de los antecedentes del proyecto' },
 ];
 
 const CACHE_KEY = 'control-permissions-cache-v1';

@@ -32,6 +32,7 @@ import { renderBancoHomeView } from './views/bancoHomeView.js';
 import { renderProyectosHomeView } from './views/proyectosHomeView.js';
 import { renderTasacionHomeView } from './views/tasacionHomeView.js';
 import { renderTasacionEstudioView } from './views/tasacionEstudioView.js';
+import { renderInformesTecnicosView, renderInformeTecnicoView } from './views/informeTecnicoView.js';
 import { renderQcHomeView } from './views/qcHomeView.js';
 import { renderQcProjectView } from './views/qcProjectView.js';
 import { renderReunionesView, renderReunionView } from './views/reunionesView.js';
@@ -121,6 +122,8 @@ registerRoute('/fotos/folder/:id', ({ id }) => renderFoldersView(nuevaVista(), i
 // Módulo Estudio de mercado (Banco): defensa de tasación por tipología.
 registerRoute('/banco/estudio-mercado', () => renderTasacionHomeView(nuevaVista()));
 registerRoute('/banco/estudio-mercado/:id', ({ id }) => renderTasacionEstudioView(nuevaVista(), id));
+registerRoute('/banco/informes-tecnicos', () => renderInformesTecnicosView(nuevaVista()));
+registerRoute('/banco/informes-tecnicos/:id', ({ id }) => renderInformeTecnicoView(nuevaVista(), id));
 registerRoute('/fotos/camera/:folderId', ({ folderId }) => renderCameraView(nuevaVista(), folderId === 'root' ? ROOT_ID : folderId));
 registerRoute('/fotos/photo/:id', ({ id }) => renderPhotoView(nuevaVista(), id));
 registerRoute('/fotos/todas/:id', ({ id }) => renderAllPhotosView(nuevaVista(), id === 'root' ? ROOT_ID : id));

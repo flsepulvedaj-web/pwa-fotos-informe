@@ -13,16 +13,88 @@ import { leerZip } from './zipArchivos.js';
 import { signIn } from './googleDrive.js';
 import { tipoPorId, esArchivoBasura } from './informeTecnicoDocs.js';
 
-const IT_URL = 'https://vizor-reports-ai-avance.flsepulvedaj.workers.dev/informe-tecnico';
+const IT_URL = 'https://vizor-reports-ai-avance.flsepulvedaj.workers.dev/ia';
 
 /** Tope de PDF por lectura (la IA acepta ~32 MB por pedido, y el base64 pesa un tercio más). */
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
-const MAX_CHARS_HOJA = 40000;
+const MAX_CHARS_HOJA = 60000;
 const MAX_CHARS_ARCHIVO = 150000;
 
 /** Orden en que se priorizan los documentos si no caben todos. */
 const PRIORIDAD = ['solicitud', 'permiso', 'modificacion', 'eett', 'presupuesto', 'lista', 'flujo', 'contrato', 'planos',
   'tasacion', 'reduccion', 'cip', 'ceec', 'programa', 'presentacion'];
+
+// ---------------------------------------------------------------------------
+// Instrucciones y formato de salida de la IA (viajan con cada pedido: el
+// Worker solo pone la llave y reenvía).
+
+const IT_MODELO_IA = 'claude-opus-5-5';
+
+const IT_SYSTEM = `Eres evaluador técnico de proyectos inmobiliarios en Chile y trabajas en LEN Ingeniería. Preparas el borrador del Informe Técnico (IT) que el banco Itaú pide para financiar un proyecto: lees los antecedentes que entregó la inmobiliaria y llenas los datos, las tablas y los textos del formato "IT ITAU".
+
+Reglas:
+- Usa solo lo que dicen los documentos. Nunca inventes cifras, nombres, RUT, fechas ni marcas. Si un dato no está, deja el campo vacío ("") y anótalo en "faltantes" o en "dudas".
+- Si dos documentos se contradicen (por ejemplo superficies del permiso vs. cuadro de superficies, o plazos del contrato vs. flujo), usa el más oficial (permiso de edificación > planos aprobados > contrato > presupuesto > presentación comercial), y deja la diferencia escrita en el texto que corresponda y en "dudas".
+- Textos: español de Chile, formal y técnico, en tercera persona, igual que los textos de ejemplo del IT anterior que vienen en <ejemplos_de_estilo>. Imita su estructura, nivel de detalle y largo (sin pasarte de un 15% más largo que el ejemplo de la misma sección), pero con el contenido del proyecto nuevo. No copies datos del ejemplo. En los textos las cifras van en formato chileno, como en los ejemplos: punto de miles y coma decimal (4.006,55 m2; UF 103.393,33; 18,55%; Permiso de Edificación N°17.234).
+- Textos que dependen del análisis propio del evaluador (cuantías comparadas con su referencia, comparación con costos de mercado, cuadro de costos del evaluador, rentabilidad ajustada, sensibilización, conclusión): escribe lo que se puede afirmar con los datos del cliente y marca cada cifra o juicio que debe poner el evaluador con [COMPLETAR: qué falta]. No inventes valores del evaluador.
+- Especificaciones técnicas: resume por partida con los materiales, marcas y sistemas concretos que dicen las EETT. En "eett_observaciones" anota inconsistencias, partidas que faltan, errores o fechas antiguas de las EETT y diferencias con el presupuesto.
+- Campos de datos y tablas (todo lo que no es texto): números sin separador de miles y con punto decimal (4006.55), solo el número, sin unidades. Fechas dd/mm/aaaa.
+- Identificación: "cliente" es la razón social de la inmobiliaria; "ejecutivo" y "banca" salen de la solicitud del banco; "clasificacion" es el tipo de unidad principal (DEPARTAMENTO, CASA, OFICINA, etc.); "region" en sigla (RM, V, VIII, etc.). "sistema_estructural_principal" y "..._secundario": solo el sistema en pocas palabras ("Hormigón armado", "Tabiquería"). "pisos", "unidades", "bodegas", "otros": solo el número.
+- Cronograma: "avance_acumulado_pct" es el avance físico acumulado mensual del programa del cliente (flujo o carta Gantt), de 0 a 100, un valor por mes desde el mes 1, máximo 36. Si no hay programa mensual, deja la lista vacía.
+- Los Excel vienen como texto, una fila por línea: "fila: COLUMNA=valor | COLUMNA=valor". En "tablas.hojas_cliente" indica dónde está cada tabla del cliente (nombre exacto del archivo y de la hoja, filas y letras de columna, tal como aparecen). Vizor copia esas tablas tal cual a las hojas de apoyo del IT, así que las filas y columnas deben ser exactas. En el presupuesto, "fila_inicio" es la primera partida (después de los títulos) y "fila_fin" la última partida, antes de los totales (costo directo, gastos generales, utilidades, IVA). En la lista de precios, las filas de las unidades (departamentos o casas); si la superficie útil y la terraza vienen juntas en una celda ("50,0 + 4"), pon esa columna en "col_sup_util" y deja "col_terraza" vacía. Si una tabla no existe, deja sus campos vacíos.
+- Presupuesto: en "capitulos" clasifica cada capítulo (número de ítem de primer nivel, por ejemplo "1", "4") en OP obras preliminares (incluye socalzado, entibaciones y movimiento de tierras), OG obra gruesa, TE terminaciones, IN instalaciones, OE obras exteriores, UR urbanización u OTR otros. En "partidas_gg" pon los números de ítem que en la práctica son gastos generales de obra aunque estén en el costo directo (consumos, aseo permanente y final, grúa, montacargas, andamios, retiro de escombros y excedentes, seguros, oficina central, postventa). Las cuantías salen de las cubicaciones del presupuesto (acero en kg, hormigón estructural en m3 sin emplantillado, moldajes en m2) y sus totales en UF; también el total en UF de instalaciones sanitarias, de instalaciones eléctricas y de muebles de cocina.
+- Venta: locales comerciales, estacionamientos y bodegas a la venta según la lista de precios (los departamentos o casas los copia Vizor desde la lista, por eso se pide dónde está). Si hay bodegas o locales con distinta superficie o precio, una línea por grupo.
+- Económico: costos del resumen económico o flujo del cliente, en UF sin IVA: terreno, construcción (CDC con IVA del cliente), ITO, permisos y proyectos, administración, venta y marketing, otros gastos y gastos financieros. "terreno_tasacion_uf" es el valor del terreno según la tasación.
+- Imágenes: indica de qué PDF y en qué página (contando desde 1) está el mejor render o imagen de la fachada del proyecto (una página, idealmente solo la imagen), las páginas con las plantas de las tipologías de la presentación comercial (por ejemplo "8-11", se ponen lado a lado), y hasta 6 plantas de arquitectura en orden desde el nivel más bajo al más alto (subterráneos, primer piso, pisos tipo, cubierta), con un título como "PLANTA SUBTERRÁNEO -1" o "PLANTA PISO 3 AL 7".
+- "faltantes": documentos o datos que hay que pedir a la inmobiliaria para completar el IT (qué falta y para qué se necesita). "dudas": datos que pusiste pero que el evaluador debe verificar.`;
+
+const T = { type: 'string' };
+const objeto = (campos) => ({ type: 'object', additionalProperties: false, required: campos, properties: Object.fromEntries(campos.map((c) => [c, T])) });
+const lista = (campos) => ({ type: 'array', items: objeto(campos) });
+const TEXTOS_CLAVES = ['descripcion_proyecto', 'descripcion_sector', 'obs_mix_precios', 'obs_superficies', 'obs_cuantias', 'obs_costos_comparativos',
+  'eett_obra_gruesa', 'eett_terminaciones', 'eett_instalaciones', 'eett_obras_exteriores', 'eett_urbanizacion', 'eett_observaciones',
+  'obs_cronograma', 'obs_costos', 'com_terreno', 'com_proyecto', 'com_cdc', 'com_costo_indirecto', 'com_precio_venta', 'com_rentabilidad',
+  'com_sensibilizacion', 'conclusion'];
+const conCampos = (props) => ({ type: 'object', additionalProperties: false, required: Object.keys(props), properties: props });
+
+const IT_SCHEMA = conCampos({
+  identificacion: objeto(['cliente', 'rut_cliente', 'proyecto', 'direccion', 'constructora', 'rut_constructora', 'comuna', 'region', 'ejecutivo', 'banca', 'rol', 'clasificacion']),
+  permiso: objeto(['numero', 'fecha', 'acogido_a', 'superficie_aprobada_m2']),
+  superficies: objeto(['fuente', 'terreno_bruto_m2', 'terreno_cedido_m2', 'construida_total_m2', 'comun_sobre_cota_m2', 'bajo_cota_m2',
+    'unidades', 'estacionamientos', 'bodegas', 'otros', 'pisos', 'sistema_estructural_principal', 'sistema_estructural_secundario']),
+  cronograma: conCampos({ plazo_meses: T, avance_acumulado_pct: { type: 'array', items: T } }),
+  tablas: conCampos({
+    hojas_cliente: conCampos({
+      presupuesto: objeto(['archivo', 'hoja', 'fila_inicio', 'fila_fin', 'col_item', 'col_descripcion', 'col_unidad', 'col_cantidad', 'col_pu', 'col_total']),
+      lista_precios: objeto(['archivo', 'hoja', 'fila_inicio', 'fila_fin', 'col_unidad', 'col_piso', 'col_sup_util', 'col_terraza', 'col_sup_total', 'col_tipologia', 'col_precio', 'col_orientacion']),
+      gastos_generales: objeto(['archivo', 'hoja']),
+      estacionamientos_bodegas: objeto(['archivo', 'hoja']),
+      curva_avance: objeto(['archivo', 'hoja']),
+    }),
+    presupuesto: conCampos({
+      fecha: T,
+      capitulos: lista(['item', 'categoria']),
+      partidas_gg: { type: 'array', items: T },
+      costo_directo_uf: T, gastos_generales_uf: T, utilidades_pct: T, utilidades_uf: T, total_neto_uf: T, iva_pct: T, iva_uf: T, total_uf: T,
+      cuantias: objeto(['acero_kg', 'acero_uf', 'hormigon_m3', 'hormigon_uf', 'moldaje_m2', 'moldaje_uf', 'inst_sanitaria_uf', 'inst_electrica_uf', 'muebles_cocina_uf']),
+    }),
+    venta: conCampos({
+      locales: lista(['nombre', 'cantidad', 'sup_m2', 'precio_uf']),
+      estacionamientos: objeto(['cantidad', 'sup_m2', 'precio_uf']),
+      bodegas: lista(['nombre', 'cantidad', 'sup_m2', 'precio_uf']),
+    }),
+    economico: objeto(['terreno_cliente_uf', 'terreno_tasacion_uf', 'construccion_uf', 'ito_uf', 'permisos_proyectos_uf', 'administracion_uf',
+      'venta_marketing_uf', 'otros_uf', 'gastos_financieros_uf']),
+  }),
+  imagenes: conCampos({
+    render: objeto(['archivo', 'pagina']),
+    tipologias: objeto(['archivo', 'pagina']),
+    plantas: lista(['archivo', 'pagina', 'titulo']),
+  }),
+  textos: objeto(TEXTOS_CLAVES),
+  faltantes: lista(['que', 'para_que']),
+  dudas: { type: 'array', items: T },
+});
 
 const ext = (nombre) => (/\.([a-z0-9]+)$/i.exec(nombre || '') || [])[1]?.toLowerCase() || '';
 
@@ -43,9 +115,24 @@ async function textoDeExcel(blob) {
   for (const nombre of libro.SheetNames) {
     const hoja = libro.Sheets[nombre];
     if (!hoja || !hoja['!ref']) continue;
-    const csv = XLSX.utils.sheet_to_csv(hoja, { blankrows: false, dateNF: 'dd/mm/yyyy' })
-      .split('\n').map((l) => l.replace(/,+$/, '')).filter((l) => l.replace(/,/g, '').trim()).join('\n');
-    if (csv) partes.push(`### Hoja: ${nombre}\n${recortar(csv, MAX_CHARS_HOJA)}`);
+    // Una línea por fila, con su número y la letra de cada columna: así la IA
+    // puede decir exactamente dónde está cada tabla (Vizor la copia al IT).
+    const rango = XLSX.utils.decode_range(hoja['!ref']);
+    const lineas = [];
+    for (let R = rango.s.r; R <= rango.e.r; R += 1) {
+      const celdas = [];
+      for (let C = rango.s.c; C <= rango.e.c; C += 1) {
+        const c = hoja[XLSX.utils.encode_cell({ r: R, c: C })];
+        if (!c || c.v === undefined || c.v === null || c.v === '') continue;
+        let v;
+        if (c.v instanceof Date) v = c.v.toLocaleDateString('es-CL', { timeZone: 'UTC' });
+        else if (typeof c.v === 'number') v = String(Math.round(c.v * 10000) / 10000);
+        else v = String(c.v).replace(/\s+/g, ' ').trim();
+        if (v) celdas.push(`${XLSX.utils.encode_col(C)}=${v}`);
+      }
+      if (celdas.length) lineas.push(`${R + 1}: ${celdas.join(' | ')}`);
+    }
+    if (lineas.length) partes.push(`### Hoja: ${nombre}\n${recortar(lineas.join('\n'), MAX_CHARS_HOJA)}`);
   }
   return recortar(partes.join('\n\n'), MAX_CHARS_ARCHIVO);
 }
@@ -148,7 +235,7 @@ function armarContenido({ informe, documentos, omitidos, ejemplos, faltanEnCarpe
     faltanEnCarpeta.length ? `Documentos obligatorios que no vienen en la carpeta: ${faltanEnCarpeta.join('; ')}` : '',
   ].filter(Boolean).join('\n');
   contenido.push({ type: 'text', text: `<ejemplos_de_estilo>\n${textoEjemplos || '(sin ejemplos)'}\n</ejemplos_de_estilo>` });
-  contenido.push({ type: 'text', text: `<datos_del_encargo>\n${datos}\n</datos_del_encargo>\n\n<indicaciones_de_formato>\n- En los TEXTOS escribe las cifras en formato chileno, como en los ejemplos: punto de miles y coma decimal (4.006,55 m2; UF 103.393,33; 29,2 m2; 18,55%; Permiso de Edificación N°17.234). Solo en los campos de datos (identificación, permiso, superficies y cronograma) van sin punto de miles y con punto decimal.\n- Largo de cada texto: parecido al del ejemplo de la misma sección, sin pasarse de un 15% más largo. Si hay mucho que decir, prioriza lo más relevante para el banco y deja el detalle en "dudas".\n- En "sistema_estructural_principal" y "sistema_estructural_secundario" pon solo el sistema en pocas palabras (por ejemplo "Hormigón armado", "Tabiquería"). En "pisos", "unidades", "bodegas", "otros" y demás cantidades pon solo el número.\n</indicaciones_de_formato>\n\nLee todos los antecedentes y prepara los datos y textos del IT en el formato indicado.` });
+  contenido.push({ type: 'text', text: `<datos_del_encargo>\n${datos}\n</datos_del_encargo>\n\nLee todos los antecedentes y prepara los datos, tablas y textos del IT en el formato indicado.` });
   return contenido;
 }
 
@@ -213,7 +300,16 @@ export async function pedirInformeIA({ informe, documentos, omitidos, ejemplos, 
     res = await fetch(IT_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify(armarContenido({ informe, documentos, omitidos, ejemplos, faltanEnCarpeta })),
+      // El Worker revisa que el pedido empiece con modelo, max_tokens y stream (en ese orden).
+      body: JSON.stringify({
+        model: IT_MODELO_IA,
+        max_tokens: 96000,
+        stream: true,
+        fallbacks: 'default',
+        system: IT_SYSTEM,
+        output_config: { effort: 'high', format: { type: 'json_schema', schema: IT_SCHEMA } },
+        messages: [{ role: 'user', content: armarContenido({ informe, documentos, omitidos, ejemplos, faltanEnCarpeta }) }],
+      }),
     });
   } catch (err) {
     clearInterval(reloj);
@@ -224,7 +320,7 @@ export async function pedirInformeIA({ informe, documentos, omitidos, ejemplos, 
     const cuerpo = await res.text().catch(() => '');
     let motivo = cuerpo;
     try { motivo = JSON.parse(cuerpo).error || cuerpo; } catch { /* no era JSON */ }
-    if (res.status === 404) throw new Error('Falta actualizar el código de la IA en Cloudflare (la ruta /informe-tecnico todavía no existe).');
+    if (res.status === 404) throw new Error('Falta actualizar el código de la IA en Cloudflare (falta la ruta /ia). Pide que peguen el worker.js nuevo y aprieten Deploy.');
     throw new Error(motivo || `La IA no pudo leer los documentos (error ${res.status}).`);
   }
   let respuesta;

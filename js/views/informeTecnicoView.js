@@ -4,6 +4,9 @@
 // mensaje para pedírselo.
 // Etapa 2: Vizor lee los documentos (IA) y llena el Excel del IT a partir de
 // un IT terminado que se sube como modelo (formato y estilo de los textos).
+// Etapa 3: al descargar, se llenan también las hojas de apoyo (venta,
+// presupuesto, gastos generales, curva, resumen económico) desde los Excel
+// del cliente y las imágenes (render, ubicación, tipologías y plantas).
 import {
   createInformeTecnico,
   getInformeTecnico,
@@ -32,6 +35,7 @@ import {
 } from '../informeTecnicoDocs.js';
 import { leerModeloIT, armarExcelIT, imagenPendienteNavegador, TEXTOS_IT } from '../informeTecnicoExcel.js';
 import { prepararDocumentos, pedirInformeIA } from '../informeTecnicoIA.js';
+import { preparadorImagenes } from '../informeTecnicoImagenes.js';
 import { fetchUFHoy } from '../tasacionUF.js';
 
 const tamano = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
@@ -324,7 +328,7 @@ export async function renderInformeTecnicoView(container, id) {
             <p class="it-progreso" id="it-progreso"${progreso ? '' : ' hidden'}>${escapeHTML(progreso)}</p>
             ${ia?.omitidos?.length ? `<p class="it-check-aviso">No se leyeron: ${ia.omitidos.map(escapeHTML).join(' · ')}</p>` : ''}`}
         </section>
-        ${ia ? htmlRevision(ia) : ''}
+        ${ia ? htmlRevision(ia, informe.excel) : ''}
       </main>`;
 
     container.querySelector('#btn-back').addEventListener('click', () => navigate('/banco/informes-tecnicos'));
@@ -456,9 +460,22 @@ export async function renderInformeTecnicoView(container, id) {
         const txt = String(r?.uf || '').trim().replace(/\./g, '').replace(',', '.');
         uf = txt && Number.isFinite(Number(txt)) ? Number(txt) : null;
       }
-      const bytes = await armarExcelIT(await modelo.blob.arrayBuffer(), informe.ia.resultado, {
-        numero: informe.numero, fecha: new Date(), uf, imagenPendiente: imagenPendienteNavegador,
+      // Excel del cliente (para copiar sus tablas a las hojas de apoyo)
+      const libros = {};
+      for (const a of archivos) {
+        if (!a.blob || !/\.(xlsx|xlsm|xls)$/i.test(a.nombre)) continue;
+        mostrarProgreso(`Abriendo ${a.nombre}…`);
+        try { libros[a.nombre] = window.XLSX.read(await a.blob.arrayBuffer(), { type: 'array', cellDates: true }); } catch (err) { console.error('Excel del cliente', a.nombre, err); }
+      }
+      const resultado = informe.ia.resultado;
+      const { bytes, avisos } = await armarExcelIT(await modelo.blob.arrayBuffer(), resultado, {
+        numero: informe.numero, fecha: new Date(), uf, libros, conAvisos: true,
+        imagenPendiente: imagenPendienteNavegador,
+        imagenPara: preparadorImagenes({ resultado, archivos, alAvanzar: mostrarProgreso }),
       });
+      if (!resultado.tablas) avisos.unshift('Esta lectura se hizo antes de que Vizor llenara las hojas de costos y las imágenes: vuelve a leer los documentos para tenerlas.');
+      if (!uf) avisos.unshift('No se pudo obtener la UF de hoy: escríbela en la celda E5 del IT y en W6 de PPTO.');
+      informe = await updateInformeTecnico(id, { excel: { avisos, generadoEn: Date.now() } });
       const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -466,7 +483,7 @@ export async function renderInformeTecnicoView(container, id) {
       link.download = `${[informe.numero, informe.nombre].filter(Boolean).join(' ') || 'Informe técnico'}.xlsx`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
-      toast(uf ? 'IT descargado.' : 'IT descargado. No se pudo obtener la UF de hoy: escríbela en la celda E5.');
+      toast(avisos.length ? `IT descargado. Quedaron ${avisos.length} pendientes: míralos en "Revisar antes de enviar".` : 'IT descargado.');
     } catch (err) {
       console.error(err);
       toast(err.message || 'No se pudo armar el Excel.');
@@ -495,7 +512,7 @@ const ETIQUETAS = {
   }],
 };
 
-function htmlRevision(ia) {
+function htmlRevision(ia, excel) {
   const r = ia.resultado || {};
   const tablas = Object.entries(ETIQUETAS).map(([grupo, [titulo, campos]]) => `
     <h4>${titulo}</h4>
@@ -512,7 +529,8 @@ function htmlRevision(ia) {
     <section class="qc-card">
       <h3>Revisar antes de enviar</h3>
       ${r.dudas?.length ? `<ul class="it-dudas">${r.dudas.map((d) => `<li>${escapeHTML(d)}</li>`).join('')}</ul>` : '<p class="qc-hint">Vizor no dejó dudas anotadas.</p>'}
-      <p class="qc-hint">Los textos marcados con [COMPLETAR] necesitan tu análisis (costos del evaluador, comparables, sensibilización). Las hojas de costos (PPTO, VENTA, FLUJO), las imágenes y las muestras comparables vienen en las próximas etapas.</p>
+      <p class="qc-hint">Los textos marcados con [COMPLETAR] necesitan tu análisis (costos del evaluador, comparables, sensibilización). Los precios del evaluador (columna V de VENTA) quedan iguales a los del cliente hasta que estén las muestras comparables (próxima etapa).</p>
+      ${excel?.avisos?.length ? `<h4>Pendientes del último Excel (${fechaCorta(excel.generadoEn)})</h4><ul class="it-dudas">${excel.avisos.map((d) => `<li>${escapeHTML(d)}</li>`).join('')}</ul>` : ''}
       <details class="it-detalle"><summary>Datos que llenó Vizor</summary>${tablas}
         <h4>Cronograma del cliente</h4><p class="qc-hint">${avance.length ? `${avance.length} meses: ${avance.map((x) => `${escapeHTML(String(x))}%`).join(' · ')}` : 'Sin avance mensual.'}</p>
       </details>

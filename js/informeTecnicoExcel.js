@@ -6,21 +6,23 @@
 // Qué hace:
 //  1. Saca del modelo los textos de cada sección, para que la IA escriba con
 //     el mismo estilo y largo.
-//  2. Borra los datos del proyecto anterior: identificación, permiso,
-//     superficies, cronograma, textos, imágenes (quedan como "imagen
-//     pendiente") y las hojas con datos del cliente (PPTO, GG, VENTA,
-//     ESTC Y BODEGA, FLUJO). Las fórmulas, formatos y gráficos se mantienen.
-//  3. Escribe los datos y textos nuevos, y deja el libro marcado para que
-//     Excel recalcule todo al abrirlo.
+//  2. Borra los datos del proyecto anterior y escribe los nuevos: identificación,
+//     permiso, superficies, cronograma, textos, imágenes (render, plano de
+//     ubicación, tipologías y plantas; si falta una queda "imagen pendiente")
+//     y las hojas de apoyo con datos del cliente (VENTA, PPTO, GG, ESTC Y
+//     BODEGA, FLUJO, EV ECONOMICA: ver informeTecnicoHojas.js). Las fórmulas,
+//     formatos y gráficos se mantienen.
+//  3. Deja el libro marcado para que Excel recalcule todo al abrirlo.
 //
 // Se trabaja directo sobre el XML del .xlsx (SheetJS pierde formatos e
 // imágenes al escribir).
 
 import { leerZip, escribirZip } from './zipArchivos.js';
+import { EditorHoja, pegarHoja, buscarHoja, leerUnidades, llenarVenta, llenarPpto, llenarEconomico } from './informeTecnicoHojas.js';
 
 const HOJA_IT = 'IT ITAU';
-/** Hojas que se llenan con lo que entrega el cliente: se vacían (se llenan en la etapa de costos). */
-const HOJAS_CLIENTE = ['PPTO', 'GG', 'VENTA', 'ESTC Y BODEGA', 'FLUJO'];
+/** Hojas que son copia de un Excel del cliente: se reemplazan enteras. */
+const HOJAS_COPIA = { GG: 'gastos_generales', 'ESTC Y BODEGA': 'estacionamientos_bodegas', FLUJO: 'curva_avance' };
 
 /** Textos del IT: clave → celda. El orden es el del informe. */
 export const TEXTOS_IT = [
@@ -72,11 +74,9 @@ const FILAS_CRONOGRAMA = [308, 314, 320];
 const COLS_CRONOGRAMA = ['M', 'O', 'Q', 'S', 'U', 'W', 'Y', 'AA', 'AC', 'AE', 'AG', 'AI'];
 
 /** Celdas del modelo con datos del proyecto anterior que no se reemplazan con nada: quedan vacías. */
-const CELDAS_A_VACIAR = [
-  'E99', 'E100', 'E101', 'E102', // tipologías (se llenan con la hoja VENTA, etapa de costos)
-  'AA381', // terreno según evaluador
-  'S578', 'S616', 'S651', 'J699', 'AB728', 'H753', // títulos de las plantas
-];
+const CELDAS_TIPOLOGIA = ['E99', 'E100', 'E101', 'E102'];
+/** Títulos de las plantas, en el orden de las imágenes (de arriba hacia abajo en el informe). */
+const CELDAS_TITULO_PLANTA = ['S578', 'S616', 'S651', 'J699', 'AB728', 'H753'];
 
 // ---------------------------------------------------------------------------
 // Utilidades de XML de hojas
@@ -266,12 +266,53 @@ export async function armarExcelIT(modelo, resultado, extra = {}) {
   const rutaIT = hojas[HOJA_IT];
   if (!rutaIT) throw new Error(`El modelo no tiene la hoja "${HOJA_IT}".`);
 
-  // 1) Hojas con datos del cliente: vacías (fórmulas intactas). Resto: sin resultados guardados.
+  const avisos = [];
+  const tablas = resultado?.tablas || {};
+  const hc = tablas.hojas_cliente || {};
+  const libros = extra.libros || {};
+  const superficie = aNumero(resultado?.superficies?.construida_total_m2);
+  const nUnid = aNumero(resultado?.superficies?.unidades);
+
+  // 1) Hojas de apoyo. Las que no se tocan quedan sin resultados guardados (Excel recalcula).
+  let tipologias = [];
   for (const [nombre, ruta] of Object.entries(hojas)) {
-    if (!zip.has(ruta)) continue;
-    const vaciarTodo = HOJAS_CLIENTE.includes(nombre);
-    zip.set(ruta, enc.encode(vaciarHoja(texto(zip, ruta), { soloFormulas: !vaciarTodo })));
+    if (!zip.has(ruta) || nombre === HOJA_IT) continue;
+    const xml = texto(zip, ruta);
+    try {
+      if (nombre === 'VENTA') {
+        const ed = new EditorHoja(xml);
+        const unidades = leerUnidades(buscarHoja(libros, hc.lista_precios), hc.lista_precios);
+        const r = llenarVenta(ed, { unidades, venta: tablas.venta });
+        tipologias = r.tipologias;
+        avisos.push(...r.avisos);
+        zip.set(ruta, enc.encode(ed.aXml()));
+      } else if (nombre === 'PPTO') {
+        const ed = new EditorHoja(xml);
+        const r = llenarPpto(ed, {
+          ws: buscarHoja(libros, hc.presupuesto), mapa: hc.presupuesto, ppto: tablas.presupuesto, superficie, unidades: nUnid, uf: extra.uf,
+        });
+        avisos.push(...r.avisos);
+        zip.set(ruta, enc.encode(ed.aXml()));
+      } else if (nombre === 'EV ECONOMICA') {
+        const ed = new EditorHoja(xml);
+        if (!llenarEconomico(ed, tablas.economico, aNumero(tablas.presupuesto?.total_uf))) avisos.push('No se encontró el resumen económico del cliente (hoja EV ECONOMICA).');
+        zip.set(ruta, enc.encode(ed.aXml()));
+      } else if (HOJAS_COPIA[nombre]) {
+        const ed = new EditorHoja(xml);
+        const n = pegarHoja(ed, buscarHoja(libros, hc[HOJAS_COPIA[nombre]]));
+        if (!n) avisos.push(`La hoja ${nombre} quedó vacía: no se encontró esa tabla en los Excel del cliente.`);
+        zip.set(ruta, enc.encode(ed.aXml()));
+      } else {
+        zip.set(ruta, enc.encode(vaciarHoja(xml, { soloFormulas: true })));
+      }
+    } catch (err) {
+      console.error('Hoja', nombre, err);
+      avisos.push(`No se pudo llenar la hoja ${nombre} (${err.message || err}); quedó vacía.`);
+      zip.set(ruta, enc.encode(vaciarHoja(xml)));
+    }
   }
+  if (!Object.keys(libros).length) avisos.push('No se pasaron los Excel del cliente: las hojas de apoyo quedaron vacías.');
+  zip.set(rutaIT, enc.encode(vaciarHoja(texto(zip, rutaIT), { soloFormulas: true })));
 
   // 2) Hoja IT: datos y textos
   let hoja = texto(zip, rutaIT);
@@ -309,7 +350,11 @@ export async function armarExcelIT(modelo, resultado, extra = {}) {
     });
   });
 
-  for (const ref of CELDAS_A_VACIAR) poner(ref, '');
+  CELDAS_TIPOLOGIA.forEach((ref, i) => poner(ref, tipologias[i]?.programa || ''));
+  // Terreno según el evaluador: por ahora el de la tasación.
+  poner('AA381', aNumero(tablas.economico?.terreno_tasacion_uf) ?? '');
+  const plantas = Array.isArray(resultado?.imagenes?.plantas) ? resultado.imagenes.plantas : [];
+  CELDAS_TITULO_PLANTA.forEach((ref, i) => poner(ref, String(plantas[i]?.titulo || '').toLocaleUpperCase('es-CL')));
   for (const t of TEXTOS_IT) poner(t.celda, String(resultado?.textos?.[t.clave] || '').trim());
   zip.set(rutaIT, enc.encode(hoja));
 
@@ -332,15 +377,86 @@ export async function armarExcelIT(modelo, resultado, extra = {}) {
     zip.set('[Content_Types].xml', enc.encode(texto(zip, '[Content_Types].xml').replace(/<Override\s[^>]*calcChain[^>]*\/>/, '')));
   }
 
-  // 5) Imágenes del proyecto anterior → "imagen pendiente"
-  if (extra.imagenPendiente) {
-    for (const ruta of [...zip.keys()].filter((r) => /^xl\/media\/.+\.(png|jpe?g)$/i.test(r))) {
-      const nueva = await extra.imagenPendiente(ruta, zip.get(ruta));
-      if (nueva) zip.set(ruta, nueva);
-    }
+  // 5) Imágenes del proyecto anterior → las del proyecto nuevo, o "imagen pendiente".
+  //    El logo de LEN, el encabezado del banco y las de las hojas del evaluador (ITO) se mantienen.
+  const espacios = espaciosDeImagenes(zip, hojas);
+  for (const [ruta, esp] of espacios) {
+    const original = zip.get(ruta);
+    const medidas = medidasImagen(original) || { ancho: 800, alto: 500 };
+    let nueva = null;
+    if (extra.imagenPara && esp.espacio !== 'pendiente') nueva = await extra.imagenPara({ ...esp, ...medidas, ruta });
+    if (!nueva && extra.imagenPendiente) nueva = await extra.imagenPendiente(ruta, original, medidas);
+    if (!nueva && esp.espacio !== 'pendiente') avisos.push(`Falta la imagen: ${NOMBRE_ESPACIO[esp.espacio] || esp.espacio}${esp.espacio === 'planta' ? ` ${esp.indice + 1}` : ''}.`);
+    if (nueva) zip.set(ruta, nueva);
   }
 
-  return escribirZip(zip);
+  const bytes = escribirZip(zip);
+  return extra.conAvisos ? { bytes: await bytes, avisos } : bytes;
+}
+
+const NOMBRE_ESPACIO = { render: 'imagen del proyecto', aereo: 'vista aérea del terreno', ubicacion: 'plano de ubicación', tipologias: 'tipologías', planta: 'planta' };
+
+/**
+ * Qué imagen del modelo es cuál, según dónde está anclada en la hoja:
+ * Map(ruta de la imagen → { espacio, indice }). Las que no están en el mapa se dejan.
+ */
+function espaciosDeImagenes(zip, hojas) {
+  const resultado = new Map();
+  for (const [nombre, rutaHoja] of Object.entries(hojas)) {
+    const relHoja = rutaHoja.replace(/worksheets\//, 'worksheets/_rels/') + '.rels';
+    for (const d of texto(zip, relHoja).matchAll(/Target="([^"]*drawings\/drawing\d+\.xml)"/g)) {
+      const rutaDib = `xl/drawings/${d[1].split('/').pop()}`;
+      const relDib = rutaDib.replace('drawings/', 'drawings/_rels/') + '.rels';
+      const destino = {};
+      for (const r of texto(zip, relDib).matchAll(/<Relationship\s[^>]*>/g)) {
+        const id = (/Id="([^"]+)"/.exec(r[0]) || [])[1];
+        const tgt = (/Target="([^"]+)"/.exec(r[0]) || [])[1];
+        if (id && tgt) destino[id] = `xl/media/${tgt.split('/').pop()}`;
+      }
+      const anclas = [];
+      for (const a of texto(zip, rutaDib).matchAll(/<xdr:(twoCellAnchor|oneCellAnchor)\b[\s\S]*?<\/xdr:\1>/g)) {
+        const emb = /r:embed="([^"]+)"/.exec(a[0]);
+        const desde = /<xdr:from><xdr:col>(\d+)<\/xdr:col>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>/.exec(a[0]);
+        if (!emb || !desde || !destino[emb[1]]) continue;
+        anclas.push({ ruta: destino[emb[1]], col: Number(desde[1]), fila: Number(desde[2]) + 1 });
+      }
+      anclas.sort((a, b) => a.fila - b.fila || a.col - b.col);
+      let nPlanta = 0;
+      for (const a of anclas) {
+        if (resultado.has(a.ruta)) continue;
+        let espacio = null;
+        if (nombre === HOJA_IT) {
+          if (a.fila >= 30 && a.fila <= 58) espacio = 'render';
+          else if (a.fila >= 520 && a.fila <= 548) espacio = a.col < 15 ? 'aereo' : 'ubicacion';
+          else if (a.fila >= 549 && a.fila <= 577) espacio = 'tipologias';
+          else if (a.fila >= 578) espacio = 'planta';
+        } else if (nombre === 'VENTA' || nombre === 'EV ECONOMICA') espacio = 'pendiente';
+        if (!espacio) continue;
+        resultado.set(a.ruta, { espacio, indice: espacio === 'planta' ? nPlanta++ : 0 });
+      }
+    }
+  }
+  return resultado;
+}
+
+/** Ancho y alto en píxeles de un PNG o JPEG (sin decodificarlo). */
+export function medidasImagen(b) {
+  if (!b || b.length < 24) return null;
+  if (b[0] === 0x89 && b[1] === 0x50) {
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    return { ancho: dv.getUint32(16), alto: dv.getUint32(20) };
+  }
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) { i += 1; continue; }
+      const m = b[i + 1];
+      const largo = (b[i + 2] << 8) + b[i + 3];
+      if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { alto: (b[i + 5] << 8) + b[i + 6], ancho: (b[i + 7] << 8) + b[i + 8] };
+      i += 2 + largo;
+    }
+  }
+  return null;
 }
 
 function rehacerSharedStrings(zip, rutasHojas) {
@@ -380,4 +496,4 @@ export async function imagenPendienteNavegador(ruta) {
   return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
 }
 
-export const _paraPruebas = { vaciarHoja, ponerCelda, rehacerSharedStrings, rutasDeHojas };
+export const _paraPruebas = { vaciarHoja, ponerCelda, rehacerSharedStrings, rutasDeHojas, espaciosDeImagenes };

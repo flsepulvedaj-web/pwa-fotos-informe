@@ -446,7 +446,16 @@ export async function renderInformeTecnicoView(container, id) {
     trabajando = true;
     mostrarProgreso('Armando el Excel…');
     try {
-      const uf = (await fetchUFHoy())?.valor ?? null;
+      let uf = (await fetchUFHoy())?.valor ?? null;
+      if (!uf) {
+        // mindicador.cl no respondió: se pide a mano (va en la celda E5 del IT)
+        const r = await promptDialog({
+          title: 'Valor de la UF',
+          fields: [{ name: 'uf', label: 'No se pudo obtener la UF de hoy. Escríbela (ej. 40.123,45) o déjala vacía.', value: '' }],
+        });
+        const txt = String(r?.uf || '').trim().replace(/\./g, '').replace(',', '.');
+        uf = txt && Number.isFinite(Number(txt)) ? Number(txt) : null;
+      }
       const bytes = await armarExcelIT(await modelo.blob.arrayBuffer(), informe.ia.resultado, {
         numero: informe.numero, fecha: new Date(), uf, imagenPendiente: imagenPendienteNavegador,
       });

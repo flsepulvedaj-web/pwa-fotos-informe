@@ -232,7 +232,8 @@ export async function leerModeloIT(buffer) {
 /** Número a partir de un texto como "4.006,55", "4006.55" o "70". Vacío o inválido → null. */
 export function aNumero(v) {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-  let s = String(v ?? '').replace(/[^\d.,-]/g, '');
+  // solo el primer número: "3 (105 m2)" → 3; "7 + 2 subterráneos" → 7
+  let s = (/-?\d[\d.,]*/.exec(String(v ?? '')) || [''])[0].replace(/[.,]$/, '');
   if (!s) return null;
   if (s.includes('.') && s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
   else if (s.includes(',')) s = s.replace(',', '.');
@@ -282,8 +283,15 @@ export async function armarExcelIT(modelo, resultado, extra = {}) {
   poner('E5', extra.uf ?? '');
   poner('AA184', extra.uf ?? '');
 
+  // Identificación en mayúsculas, como en los IT de LEN; el proyecto con sus unidades: "EDIFICIO X (70 DPTOS)".
+  const ident = { ...(resultado?.identificacion || {}) };
+  for (const k of Object.keys(ident)) ident[k] = String(ident[k] ?? '').trim().toLocaleUpperCase('es-CL');
+  const nUnidades = aNumero(resultado?.superficies?.unidades);
+  const sigla = /DEPART/.test(ident.clasificacion || '') ? 'DPTOS' : /CASA/.test(ident.clasificacion || '') ? 'CASAS' : /OFICINA/.test(ident.clasificacion || '') ? 'OFICINAS' : '';
+  if (ident.proyecto && nUnidades && sigla && !ident.proyecto.includes('(')) ident.proyecto = `${ident.proyecto} (${nUnidades} ${sigla})`;
+
   for (const [grupo, campos] of Object.entries(DATOS_IT)) {
-    const datos = resultado?.[grupo] || {};
+    const datos = grupo === 'identificacion' ? ident : resultado?.[grupo] || {};
     for (const [campo, celdas] of Object.entries(campos)) {
       let valor = datos[campo] ?? '';
       if (CAMPOS_NUMERICOS.has(campo)) valor = aNumero(valor) ?? '';

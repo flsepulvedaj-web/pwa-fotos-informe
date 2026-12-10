@@ -148,7 +148,7 @@ function armarContenido({ informe, documentos, omitidos, ejemplos, faltanEnCarpe
     faltanEnCarpeta.length ? `Documentos obligatorios que no vienen en la carpeta: ${faltanEnCarpeta.join('; ')}` : '',
   ].filter(Boolean).join('\n');
   contenido.push({ type: 'text', text: `<ejemplos_de_estilo>\n${textoEjemplos || '(sin ejemplos)'}\n</ejemplos_de_estilo>` });
-  contenido.push({ type: 'text', text: `<datos_del_encargo>\n${datos}\n</datos_del_encargo>\n\nLee todos los antecedentes y prepara los datos y textos del IT en el formato indicado.` });
+  contenido.push({ type: 'text', text: `<datos_del_encargo>\n${datos}\n</datos_del_encargo>\n\n<indicaciones_de_formato>\n- En los TEXTOS escribe las cifras en formato chileno, como en los ejemplos: punto de miles y coma decimal (4.006,55 m2; UF 103.393,33; 29,2 m2; 18,55%; Permiso de Edificación N°17.234). Solo en los campos de datos (identificación, permiso, superficies y cronograma) van sin punto de miles y con punto decimal.\n- Largo de cada texto: parecido al del ejemplo de la misma sección, sin pasarse de un 15% más largo. Si hay mucho que decir, prioriza lo más relevante para el banco y deja el detalle en "dudas".\n- En "sistema_estructural_principal" y "sistema_estructural_secundario" pon solo el sistema en pocas palabras (por ejemplo "Hormigón armado", "Tabiquería"). En "pisos", "unidades", "bodegas", "otros" y demás cantidades pon solo el número.\n</indicaciones_de_formato>\n\nLee todos los antecedentes y prepara los datos y textos del IT en el formato indicado.` });
   return contenido;
 }
 

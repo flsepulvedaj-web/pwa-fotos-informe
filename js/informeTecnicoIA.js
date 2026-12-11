@@ -78,6 +78,24 @@ const TEXTOS_CLAVES = ['descripcion_proyecto', 'descripcion_sector', 'obs_mix_pr
   'com_sensibilizacion', 'conclusion'];
 const conCampos = (props) => ({ type: 'object', additionalProperties: false, required: Object.keys(props), properties: props });
 
+/** Ejemplo vacío de la estructura (para las instrucciones): textos "" y listas con un elemento de muestra. */
+function esqueleto(s) {
+  if (s.type === 'object') return Object.fromEntries(Object.entries(s.properties).map(([k, v]) => [k, esqueleto(v)]));
+  if (s.type === 'array') return [esqueleto(s.items)];
+  return '';
+}
+
+/** Deja la respuesta con exactamente la estructura esperada: completa lo que falte y pasa todo a texto. */
+function completarSegunEsquema(v, s) {
+  if (s.type === 'object') {
+    const o = v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    return Object.fromEntries(Object.entries(s.properties).map(([k, sub]) => [k, completarSegunEsquema(o[k], sub)]));
+  }
+  if (s.type === 'array') return Array.isArray(v) ? v.map((x) => completarSegunEsquema(x, s.items)) : [];
+  if (v === null || v === undefined) return '';
+  return typeof v === 'string' ? v : String(v);
+}
+
 const IT_SCHEMA = conCampos({
   identificacion: objeto(['cliente', 'rut_cliente', 'proyecto', 'direccion', 'constructora', 'rut_constructora', 'comuna', 'region', 'ejecutivo', 'banca', 'rol', 'clasificacion']),
   permiso: objeto(['numero', 'fecha', 'acogido_a', 'superficie_aprobada_m2']),
@@ -116,6 +134,9 @@ const IT_SCHEMA = conCampos({
   faltantes: lista(['que', 'para_que']),
   dudas: { type: 'array', items: T },
 });
+
+const IT_FORMATO = `Formato de la respuesta: responde SOLO con un objeto JSON válido (sin texto antes ni después y sin \`\`\`), con exactamente estas claves. Todos los valores son textos (usa "" si no hay dato); las listas pueden tener cero o más elementos con los mismos campos del ejemplo:
+${JSON.stringify(esqueleto(IT_SCHEMA))}`;
 
 const ext = (nombre) => (/\.([a-z0-9]+)$/i.exec(nombre || '') || [])[1]?.toLowerCase() || '';
 
@@ -328,8 +349,12 @@ export async function pedirInformeIA({ informe, documentos, omitidos, ejemplos, 
         max_tokens: m.maxTokens,
         stream: true,
         ...(m.fallbacks ? { fallbacks: 'default' } : {}),
-        system: IT_SYSTEM,
-        output_config: { effort: 'high', format: { type: 'json_schema', schema: IT_SCHEMA } },
+        system: `${IT_SYSTEM}
+
+${IT_FORMATO}`,
+        // Sin "format" estricto: el esquema del IT es demasiado grande para la gramática de la API.
+        // La estructura va en las instrucciones y la app completa lo que falte (completarSegunEsquema).
+        output_config: { effort: 'high' },
         messages: [{ role: 'user', content: armarContenido({ informe, documentos, omitidos, ejemplos, faltanEnCarpeta }) }],
       }),
     });
@@ -364,9 +389,12 @@ export async function pedirInformeIA({ informe, documentos, omitidos, ejemplos, 
   }
   let resultado;
   try {
-    resultado = JSON.parse(respuesta.texto);
+    const t = respuesta.texto;
+    const a = t.indexOf('{');
+    const b = t.lastIndexOf('}');
+    resultado = completarSegunEsquema(JSON.parse(t.slice(a, b + 1)), IT_SCHEMA);
   } catch {
-    throw new Error('La respuesta de la IA llegó incompleta. Prueba de nuevo.');
+    throw new Error('La respuesta de la IA llegó incompleta o con otro formato. Prueba de nuevo.');
   }
   return { resultado, modelo: respuesta.modelo, uso: respuesta.uso, segundos: Math.round((Date.now() - inicio) / 1000) };
 }

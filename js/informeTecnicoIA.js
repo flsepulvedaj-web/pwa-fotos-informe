@@ -341,7 +341,14 @@ export async function pedirInformeIA({ informe, documentos, omitidos, ejemplos, 
     clearInterval(reloj);
     const cuerpo = await res.text().catch(() => '');
     let motivo = cuerpo;
-    try { motivo = JSON.parse(cuerpo).error || cuerpo; } catch { /* no era JSON */ }
+    try {
+      const j = JSON.parse(cuerpo);
+      motivo = j.error || cuerpo;
+      // El Worker manda en "detalle" la respuesta de Anthropic: se agrega su mensaje para saber la causa.
+      let det = '';
+      try { det = JSON.parse(j.detalle).error?.message || ''; } catch { det = j.detalle || ''; }
+      if (det) motivo += ` Detalle: ${det}`;
+    } catch { /* no era JSON */ }
     if (res.status === 404) throw new Error('Falta actualizar el código de la IA en Cloudflare (falta la ruta /ia). Pide que peguen el worker.js nuevo y aprieten Deploy.');
     throw new Error(motivo || `La IA no pudo leer los documentos (error ${res.status}).`);
   }

@@ -245,6 +245,7 @@ export async function renderInformeTecnicoView(container, id) {
   let modelo = await obtenerModelo();
   let trabajando = false;
   let progreso = '';
+  let errorLectura = '';
   let tipoLectura = localStorage.getItem('it-tipo-lectura') || 'economico';
 
   const opcionesTipo = (actual) =>
@@ -430,6 +431,7 @@ export async function renderInformeTecnicoView(container, id) {
     const ok = await confirmDialog(`Vizor va a leer ${leibles} documento(s) con la IA y armar el IT. Lectura ${MODELOS_IT[tipoLectura].nombre.toLowerCase()}: tarda unos minutos y cuesta ${MODELOS_IT[tipoLectura].aprox}. Puedes seguir usando la app mientras tanto.`, 'Leer documentos');
     if (!ok) return;
     trabajando = true;
+    errorLectura = '';
     progreso = 'Preparando los documentos…';
     pintar();
     try {
@@ -447,10 +449,12 @@ export async function renderInformeTecnicoView(container, id) {
       toast('Listo: Vizor armó el IT. Revisa los datos y descarga el Excel.');
     } catch (err) {
       console.error(err);
-      toast(err.message || 'No se pudieron leer los documentos.');
+      errorLectura = err.message || 'No se pudieron leer los documentos.';
+      toast(errorLectura);
     } finally {
       trabajando = false;
-      progreso = '';
+      // Si falló, el mensaje queda en pantalla (no solo en el aviso que desaparece).
+      progreso = errorLectura ? `⚠️ No se pudo leer: ${errorLectura}` : '';
       if (enPantalla()) pintar();
     }
   }

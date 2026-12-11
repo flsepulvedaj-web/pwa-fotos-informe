@@ -33,8 +33,8 @@ const PRIORIDAD = ['solicitud', 'permiso', 'modificacion', 'eett', 'presupuesto'
  * (entrada / salida); Haiku cobra más sobre 100 mil tokens de entrada.
  */
 export const MODELOS_IT = {
-  economico: { id: 'claude-haiku-5-5', nombre: 'Económica (Haiku)', aprox: 'unos centavos de dólar', maxTokens: 64000, fallbacks: false },
-  completo: { id: 'claude-opus-5-5', nombre: 'Completa (Opus)', aprox: 'unos 2 a 3 dólares', maxTokens: 96000, fallbacks: true },
+  economico: { id: 'claude-haiku-5-5', nombre: 'Económica (Haiku)', aprox: 'menos de medio dólar', maxTokens: 128000, effort: 'medium', fallbacks: false },
+  completo: { id: 'claude-opus-5-5', nombre: 'Completa (Opus)', aprox: 'unos 2 a 3 dólares', maxTokens: 96000, effort: 'high', fallbacks: true },
 };
 
 /** Costo aproximado en US$ de una lectura, según los tokens que informó la IA. */
@@ -318,7 +318,10 @@ async function leerStreaming(res, alAvanzar) {
   }
   if (buffer.trim()) procesar(buffer);
   if (motivoFin === 'refusal') throw new Error('La IA no quiso procesar estos documentos.');
-  if (motivoFin === 'max_tokens') throw new Error('La respuesta de la IA quedó demasiado larga y se cortó.');
+  if (motivoFin === 'max_tokens') {
+    const salida = uso?.output_tokens ? ` (escribió ${Math.round(uso.output_tokens / 1000)} mil tokens)` : '';
+    throw new Error(`La respuesta de la IA quedó demasiado larga y se cortó${salida}.`);
+  }
   if (!texto) throw new Error('La IA no devolvió nada. Prueba de nuevo.');
   return { texto, modelo, uso };
 }
@@ -354,7 +357,7 @@ export async function pedirInformeIA({ informe, documentos, omitidos, ejemplos, 
 ${IT_FORMATO}`,
         // Sin "format" estricto: el esquema del IT es demasiado grande para la gramática de la API.
         // La estructura va en las instrucciones y la app completa lo que falte (completarSegunEsquema).
-        output_config: { effort: 'high' },
+        output_config: { effort: m.effort },
         messages: [{ role: 'user', content: armarContenido({ informe, documentos, omitidos, ejemplos, faltanEnCarpeta }) }],
       }),
     });

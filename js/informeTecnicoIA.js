@@ -33,7 +33,7 @@ const PRIORIDAD = ['solicitud', 'permiso', 'modificacion', 'eett', 'presupuesto'
  * (entrada / salida); Haiku cobra más sobre 100 mil tokens de entrada.
  */
 export const MODELOS_IT = {
-  economico: { id: 'claude-haiku-5-5', nombre: 'Económica (Haiku)', aprox: 'menos de medio dólar', maxTokens: 128000, effort: 'medium', fallbacks: false },
+  economico: { id: 'claude-haiku-5-5', nombre: 'Económica (Haiku)', aprox: 'menos de 1 dólar', maxTokens: 128000, effort: 'medium', fallbacks: false },
   completo: { id: 'claude-opus-5-5', nombre: 'Completa (Opus)', aprox: 'unos 2 a 3 dólares', maxTokens: 96000, effort: 'high', fallbacks: true },
 };
 

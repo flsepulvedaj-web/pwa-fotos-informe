@@ -28,7 +28,28 @@ const PRIORIDAD = ['solicitud', 'permiso', 'modificacion', 'eett', 'presupuesto'
 // Instrucciones y formato de salida de la IA (viajan con cada pedido: el
 // Worker solo pone la llave y reenvía).
 
-const IT_MODELO_IA = 'claude-opus-5-5';
+/**
+ * Modelos para leer los antecedentes. Precio en US$ por millón de tokens
+ * (entrada / salida); Haiku cobra más sobre 100 mil tokens de entrada.
+ */
+export const MODELOS_IT = {
+  economico: { id: 'claude-haiku-5-5', nombre: 'Económica (Haiku)', aprox: 'unos centavos de dólar', maxTokens: 64000, fallbacks: false },
+  completo: { id: 'claude-opus-5-5', nombre: 'Completa (Opus)', aprox: 'unos 2 a 3 dólares', maxTokens: 96000, fallbacks: true },
+};
+
+/** Costo aproximado en US$ de una lectura, según los tokens que informó la IA. */
+export function costoLectura(modeloId, uso) {
+  if (!uso) return null;
+  const entrada = (uso.input_tokens || 0) + (uso.cache_creation_input_tokens || 0) + (uso.cache_read_input_tokens || 0);
+  const salida = uso.output_tokens || 0;
+  if (/haiku-5-5/.test(modeloId || '')) {
+    const grande = entrada > 100000;
+    return (entrada * (grande ? 0.5 : 0.1) + salida * (grande ? 2.5 : 0.5)) / 1e6;
+  }
+  if (/opus-5-5/.test(modeloId || '')) return (entrada * 4 + salida * 20) / 1e6;
+  if (/sonnet-5-5/.test(modeloId || '')) return (entrada * 2 + salida * 10) / 1e6;
+  return null;
+}
 
 const IT_SYSTEM = `Eres evaluador técnico de proyectos inmobiliarios en Chile y trabajas en LEN Ingeniería. Preparas el borrador del Informe Técnico (IT) que el banco Itaú pide para financiar un proyecto: lees los antecedentes que entregó la inmobiliaria y llenas los datos, las tablas y los textos del formato "IT ITAU".
 
@@ -285,7 +306,8 @@ async function leerStreaming(res, alAvanzar) {
  * Manda los documentos a la IA y devuelve el resultado (datos, textos, faltantes, dudas).
  * @param {object} p { informe, documentos, omitidos, ejemplos, faltanEnCarpeta }
  */
-export async function pedirInformeIA({ informe, documentos, omitidos, ejemplos, faltanEnCarpeta }, alAvanzar = () => {}) {
+export async function pedirInformeIA({ informe, documentos, omitidos, ejemplos, faltanEnCarpeta, tipo = 'completo' }, alAvanzar = () => {}) {
+  const m = MODELOS_IT[tipo] || MODELOS_IT.completo;
   if (!navigator.onLine) throw new Error('Sin internet: la lectura de documentos la hace la IA y necesita conexión.');
   if (!documentos.length) throw new Error('No hay documentos que Vizor pueda leer en esta carpeta.');
   const token = await signIn();
@@ -302,10 +324,10 @@ export async function pedirInformeIA({ informe, documentos, omitidos, ejemplos, 
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       // El Worker revisa que el pedido empiece con modelo, max_tokens y stream (en ese orden).
       body: JSON.stringify({
-        model: IT_MODELO_IA,
-        max_tokens: 96000,
+        model: m.id,
+        max_tokens: m.maxTokens,
         stream: true,
-        fallbacks: 'default',
+        ...(m.fallbacks ? { fallbacks: 'default' } : {}),
         system: IT_SYSTEM,
         output_config: { effort: 'high', format: { type: 'json_schema', schema: IT_SCHEMA } },
         messages: [{ role: 'user', content: armarContenido({ informe, documentos, omitidos, ejemplos, faltanEnCarpeta }) }],

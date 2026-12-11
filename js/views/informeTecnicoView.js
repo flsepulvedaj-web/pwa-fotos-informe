@@ -34,7 +34,7 @@ import {
   datosDesdeCarpeta,
 } from '../informeTecnicoDocs.js';
 import { leerModeloIT, armarExcelIT, imagenPendienteNavegador, TEXTOS_IT } from '../informeTecnicoExcel.js';
-import { prepararDocumentos, pedirInformeIA } from '../informeTecnicoIA.js';
+import { prepararDocumentos, pedirInformeIA, MODELOS_IT, costoLectura } from '../informeTecnicoIA.js';
 import { preparadorImagenes } from '../informeTecnicoImagenes.js';
 import { fetchUFHoy } from '../tasacionUF.js';
 
@@ -245,6 +245,7 @@ export async function renderInformeTecnicoView(container, id) {
   let modelo = await obtenerModelo();
   let trabajando = false;
   let progreso = '';
+  let tipoLectura = localStorage.getItem('it-tipo-lectura') || 'economico';
 
   const opcionesTipo = (actual) =>
     [...DOC_TIPOS, TIPO_OTRO].map((t) => `<option value="${t.id}"${t.id === actual ? ' selected' : ''}>${escapeHTML(t.nombre)}</option>`).join('');
@@ -320,7 +321,11 @@ export async function renderInformeTecnicoView(container, id) {
           <h3>Armar el IT con Vizor</h3>
           ${!modelo ? htmlModelo(null) : `
             <p class="qc-hint">Vizor lee los documentos (PDF, Excel y Word) y llena el Excel del IT con los datos y los textos, con el estilo del modelo <strong>${escapeHTML([modelo.modeloNumero, modelo.modeloProyecto].filter(Boolean).join(' · ') || modelo.nombre)}</strong>. Tarda unos minutos. Todo queda como borrador para que lo revises.</p>
-            ${ia ? `<p class="it-estado it-estado-ok">Documentos leídos el ${fechaCorta(ia.generadoEn)} (${ia.leidos?.length || 0} archivos).</p>` : ''}
+            ${ia ? `<p class="it-estado it-estado-ok">Documentos leídos el ${fechaCorta(ia.generadoEn)} (${ia.leidos?.length || 0} archivos)${ia.modelo ? ` con ${/haiku/.test(ia.modelo) ? 'lectura económica (Haiku)' : /opus/.test(ia.modelo) ? 'lectura completa (Opus)' : escapeHTML(ia.modelo)}` : ''}${costoLectura(ia.modelo, ia.uso) !== null ? `. Costo aproximado: US$ ${costoLectura(ia.modelo, ia.uso).toFixed(2).replace('.', ',')}` : ''}.</p>` : ''}
+            <fieldset class="it-modelo">
+              <legend>Tipo de lectura</legend>
+              ${Object.entries(MODELOS_IT).map(([k, m]) => `<label><input type="radio" name="it-modelo" value="${k}"${k === tipoLectura ? ' checked' : ''}> ${m.nombre}: ${m.aprox}</label>`).join('')}
+            </fieldset>
             <div class="qc-card-actions">
               <button type="button" class="btn ${ia ? 'btn-secondary' : 'btn-primary'}" id="btn-leer"${trabajando ? ' disabled' : ''}>🤖 ${ia ? 'Volver a leer los documentos' : 'Leer documentos y armar el IT'}</button>
               ${ia ? `<button type="button" class="btn btn-primary" id="btn-descargar"${trabajando ? ' disabled' : ''}>⬇️ Descargar IT (Excel)</button>` : ''}
@@ -334,6 +339,10 @@ export async function renderInformeTecnicoView(container, id) {
     container.querySelector('#btn-back').addEventListener('click', () => navigate('/banco/informes-tecnicos'));
     activarSubidaModelo(container, async () => { modelo = await obtenerModelo(); pintar(); });
     container.querySelector('#btn-leer')?.addEventListener('click', leerDocumentos);
+    container.querySelectorAll('input[name="it-modelo"]').forEach((r) => r.addEventListener('change', () => {
+      tipoLectura = r.value;
+      localStorage.setItem('it-tipo-lectura', tipoLectura);
+    }));
     container.querySelector('#btn-descargar')?.addEventListener('click', descargarExcel);
     container.querySelector('#btn-editar').addEventListener('click', async () => {
       const r = await promptDialog({
@@ -418,7 +427,7 @@ export async function renderInformeTecnicoView(container, id) {
   async function leerDocumentos() {
     if (trabajando) return;
     const leibles = archivos.filter((a) => a.tipo !== 'otro').length;
-    const ok = await confirmDialog(`Vizor va a leer ${leibles} documento(s) con la IA y armar el IT. Tarda unos minutos y tiene un costo de alrededor de 1 a 3 dólares. Puedes seguir usando la app mientras tanto.`, 'Leer documentos');
+    const ok = await confirmDialog(`Vizor va a leer ${leibles} documento(s) con la IA y armar el IT. Lectura ${MODELOS_IT[tipoLectura].nombre.toLowerCase()}: tarda unos minutos y cuesta ${MODELOS_IT[tipoLectura].aprox}. Puedes seguir usando la app mientras tanto.`, 'Leer documentos');
     if (!ok) return;
     trabajando = true;
     progreso = 'Preparando los documentos…';
@@ -430,6 +439,7 @@ export async function renderInformeTecnicoView(container, id) {
       const r = await pedirInformeIA({
         informe, documentos, omitidos, ejemplos,
         faltanEnCarpeta: revision.faltanObligatorios.map((i) => i.nombre),
+        tipo: tipoLectura,
       }, mostrarProgreso);
       informe = await updateInformeTecnico(id, {
         ia: { ...r, omitidos, leidos: documentos.map((d) => d.nombre), generadoEn: Date.now() },

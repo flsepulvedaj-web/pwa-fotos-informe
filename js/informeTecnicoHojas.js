@@ -88,6 +88,13 @@ export class EditorHoja {
     }
   }
 
+  /** Texto de la fórmula de una celda (sin "="), o null. */
+  textoFormula(ref) {
+    const m = /<f[^>]*>([\s\S]*?)<\/f>/.exec(this.celda(ref)?.interior || '');
+    if (!m) return null;
+    return m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  }
+
   /** Escribe una fórmula (sin "="). */
   formula(ref, f) {
     const m = /^([A-Z]+)(\d+)$/.exec(ref);
@@ -342,7 +349,7 @@ export function llenarVenta(ed, { unidades, venta }) {
   ed.poner(`H${filaTotal}`, deptos.reduce((s, u) => s + u.precio, 0));
 
   // Resumen por tipología. La columna V es el UF/m2 del evaluador (sale de las
-  // muestras de mercado, etapa 4): por ahora queda el del cliente.
+  // muestras de mercado, etapa 4): queda vacía hasta que el evaluador la defina.
   const tipologias = [];
   FILAS_TIPO.forEach((fila, i) => {
     const t = tipos[i];
@@ -350,7 +357,7 @@ export function llenarVenta(ed, { unidades, venta }) {
     const programa = /estudio/i.test(t.etiqueta) ? 'ESTUDIO' : t.etiqueta.replace(/\s*\+\s*/g, ' ').toUpperCase();
     ed.poner(`B${fila}`, t.etiqueta);
     ed.poner(`D${fila}`, programa);
-    ed.poner(`V${fila}`, t.sup ? redondear(t.precio / t.sup, 1) : 0);
+    ed.poner(`V${fila}`, '');
     tipologias.push({ etiqueta: t.etiqueta, programa });
   });
   if (!deptos.length) avisos.push('No se pudo leer la lista de precios del cliente: el mix de la hoja VENTA quedó vacío.');
@@ -373,7 +380,7 @@ export function llenarVenta(ed, { unidades, venta }) {
     ed.poner('E122', nEst);
     ed.poner('F122', num(e.sup_m2) || 12.5);
     ed.poner('G122', num(e.precio_uf) || 0);
-    ed.poner('V122', num(e.precio_uf) || 0);
+    ed.poner('V122', '');
   } else {
     filaEnCero(ed, 122);
     for (const c of ['E', 'F', 'G', 'J', 'M', 'P', 'R', 'T']) ed.poner(`${c}123`, 0);
@@ -389,6 +396,15 @@ export function llenarVenta(ed, { unidades, venta }) {
   }
   llenarGrupo(ed, FILAS_BODEGA, 130, bodegas, 'Bodegas');
 
+  // Columnas del evaluador (P a U) en 0 mientras la columna V (precio del evaluador) esté vacía:
+  // así el IT no muestra números sin sentido antes del análisis de mercado.
+  for (const fila of [...FILAS_TIPO, ...FILAS_LOCAL, 122, ...FILAS_BODEGA]) {
+    for (const c of ['P', 'Q', 'R', 'S', 'T', 'U']) {
+      const f = ed.textoFormula(`${c}${fila}`);
+      if (f && !f.startsWith(`IF($V${fila}=""`)) ed.formula(`${c}${fila}`, `IF($V${fila}="",0,${f})`);
+    }
+  }
+
   return { tipologias, avisos, unidades: deptos.length };
 }
 
@@ -401,9 +417,8 @@ function llenarGrupo(ed, filas, filaTotal, items, nombreBase) {
     ed.poner(`E${fila}`, it.cantidad);
     ed.poner(`F${fila}`, redondear(it.sup) ?? 0);
     ed.poner(`G${fila}`, it.precio);
-    ed.poner(`V${fila}`, it.sup ? redondear(it.precio / it.sup, 1) : it.precio);
-    // En bodegas y estacionamientos el modelo usa V como precio por unidad; en locales, UF/m2.
-    if (nombreBase) ed.poner(`V${fila}`, it.precio);
+    // Columna V = precio del evaluador: vacía hasta el análisis de mercado.
+    ed.poner(`V${fila}`, '');
   });
   if (!items.length) for (const c of ['F', 'G', 'M', 'P', 'R']) ed.poner(`${c}${filaTotal}`, 0);
 }
@@ -413,6 +428,9 @@ function llenarGrupo(ed, filas, filaTotal, items, nombreBase) {
 // totales (418-424), cuantías (S11:X23) y el resumen con fórmulas (431+).
 
 const CATEGORIAS = new Set(['OP', 'OG', 'TE', 'IN', 'OE', 'UR', 'OTR1', 'OTR2']);
+
+/** "4.3.1." / " 4.3.1 " → "4.3.1" para comparar ítems del presupuesto. */
+function normItem(t) { return String(t || '').trim().replace(/\.+$/, ''); }
 
 export function llenarPpto(ed, { ws, mapa, ppto, superficie, unidades, uf }) {
   const avisos = [];
@@ -457,8 +475,11 @@ export function llenarPpto(ed, { ws, mapa, ppto, superficie, unidades, uf }) {
   }
   let sumaCd = 0;
   let sinCategoria = 0;
+  const filaDeItem = new Map();
+  const hojas = [];
   usar.forEach((r, i) => {
     const f = 7 + i;
+    if (r.item) filaDeItem.set(normItem(r.item), f);
     ed.poner(`B${f}`, r.item);
     ed.poner(`C${f}`, r.desc);
     ed.poner(`D${f}`, r.unidad);
@@ -470,8 +491,9 @@ export function llenarPpto(ed, { ws, mapa, ppto, superficie, unidades, uf }) {
     if (!esHoja) return;
     const capitulo = r.item.split('.')[0].trim();
     const cat = cap.get(capitulo);
-    if (!cat) { sinCategoria += 1; return; }
     const nItem = r.item.replace(/\.$/, '');
+    hojas.push({ fila: f, item: nItem, desc: r.desc, unidad: r.unidad, total: r.total, gg: gg.has(nItem) });
+    if (!cat) { sinCategoria += 1; return; }
     ed.poner(`M${f}`, cat);
     ed.poner(`N${f}`, gg.has(nItem) ? 'GG' : cat);
     if (gg.has(nItem)) ed.poner(`A${f}`, 'GG');
@@ -506,15 +528,49 @@ export function llenarPpto(ed, { ws, mapa, ppto, superficie, unidades, uf }) {
 
   // Superficie del cuadro (D459) y cuantías (S11:X23)
   if (superficie) ed.poner('D459', superficie);
+  // Cuantías: acero, hormigón y moldaje con fórmulas a las filas del presupuesto (para poder revisarlas);
+  // luego las 3 partidas más incidentes que siguen. La columna W (precio del evaluador) y los links
+  // quedan vacíos: los pone el evaluador.
   const q = ppto?.cuantias || {};
-  const par = [['13', 'acero_kg', 'acero_uf'], ['15', 'hormigon_m3', 'hormigon_uf'], ['17', 'moldaje_m2', 'moldaje_uf'],
-    ['19', null, 'inst_sanitaria_uf'], ['21', null, 'inst_electrica_uf'], ['23', null, 'muebles_cocina_uf']];
-  for (const [fila, cant, totalUf] of par) {
-    ed.poner(`T${fila}`, cant ? (num(q[cant]) ?? '') : (unidades || ''));
-    ed.poner(`V${fila}`, num(q[totalUf]) ?? '');
+  const usadas = new Set();
+  const estructura = [['13', 'ACERO', 'acero_items', 'acero_kg', 'acero_uf'], ['15', 'HORMIGÓN', 'hormigon_items', 'hormigon_m3', 'hormigon_uf'],
+    ['17', 'MOLDAJE', 'moldaje_items', 'moldaje_m2', 'moldaje_uf']];
+  for (const [fila, nombre, clave, cant, totalUf] of estructura) {
+    const filasPpto = String(q[clave] || '').split(/[,;\s]+/).map(normItem).filter(Boolean)
+      .map((it) => filaDeItem.get(it)).filter(Boolean);
+    ed.poner(`S${fila}`, nombre);
+    if (filasPpto.length) {
+      filasPpto.forEach((f) => usadas.add(f));
+      ed.formula(`T${fila}`, filasPpto.map((f) => `E${f}`).join('+'));
+      ed.formula(`V${fila}`, filasPpto.map((f) => `G${f}`).join('+'));
+    } else {
+      ed.poner(`T${fila}`, num(q[cant]) ?? '');
+      ed.poner(`V${fila}`, num(q[totalUf]) ?? '');
+      avisos.push(`Cuantía de ${nombre.toLowerCase()}: no se identificaron sus partidas en el presupuesto; quedó el valor informado, sin fórmula (hoja PPTO).`);
+    }
   }
+  const esEstructura = (d) => /enfierr|acero|hormig|moldaje/i.test(d || '');
+  const incidentes = hojas.filter((h) => !h.gg && !usadas.has(h.fila) && !esEstructura(h.desc) && h.total > 0)
+    .sort((a, b) => b.total - a.total).slice(0, 3);
+  const unidadesCuantias = [];
+  ['19', '21', '23'].forEach((fila, i) => {
+    const h = incidentes[i];
+    if (!h) { for (const c of 'STV') ed.poner(`${c}${fila}`, ''); unidadesCuantias.push(''); return; }
+    ed.poner(`S${fila}`, String(h.desc || '').trim().toLocaleUpperCase('es-CL').slice(0, 30));
+    // Partidas globales: se miden por departamento (como en los IT de LEN), ligadas al N° de unidades del IT.
+    const global = /^(gl|glb|global|vpf|un\.?\s*gl)$/i.test(String(h.unidad || '').trim()) || !String(h.unidad || '').trim();
+    if (global) {
+      ed.formula(`T${fila}`, `'IT ITAU'!K118`);
+      unidadesCuantias.push('Un');
+    } else {
+      ed.formula(`T${fila}`, `E${h.fila}`);
+      unidadesCuantias.push(String(h.unidad || '').trim());
+    }
+    ed.formula(`V${fila}`, `G${h.fila}`);
+  });
+  for (const fila of ['13', '15', '17', '19', '21', '23']) { ed.poner(`W${fila}`, ''); ed.poner(`X${fila}`, ''); }
   if (uf) ed.poner('W6', uf);
-  return { avisos };
+  return { avisos, unidadesCuantias };
 }
 
 // ---------------------------------------------------------------------------

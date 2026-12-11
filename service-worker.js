@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v191';
+const CACHE_VERSION = 'v192';
 const CACHE_NAME = `fotos-informe-shell-${CACHE_VERSION}`;
 
 const APP_SHELL = [

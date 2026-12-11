@@ -275,6 +275,7 @@ export async function armarExcelIT(modelo, resultado, extra = {}) {
 
   // 1) Hojas de apoyo. Las que no se tocan quedan sin resultados guardados (Excel recalcula).
   let tipologias = [];
+  let unidadesCuantias = [];
   for (const [nombre, ruta] of Object.entries(hojas)) {
     if (!zip.has(ruta) || nombre === HOJA_IT) continue;
     const xml = texto(zip, ruta);
@@ -292,6 +293,7 @@ export async function armarExcelIT(modelo, resultado, extra = {}) {
           ws: buscarHoja(libros, hc.presupuesto), mapa: hc.presupuesto, ppto: tablas.presupuesto, superficie, unidades: nUnid, uf: extra.uf,
         });
         avisos.push(...r.avisos);
+        unidadesCuantias = r.unidadesCuantias || [];
         zip.set(ruta, enc.encode(ed.aXml()));
       } else if (nombre === 'EV ECONOMICA') {
         const ed = new EditorHoja(xml);
@@ -351,6 +353,8 @@ export async function armarExcelIT(modelo, resultado, extra = {}) {
   });
 
   CELDAS_TIPOLOGIA.forEach((ref, i) => poner(ref, tipologias[i]?.programa || ''));
+  // Unidad de las 3 cuantías más incidentes (las de acero, hormigón y moldaje son fijas).
+  ['AB194', 'AH194', 'AM194'].forEach((ref, i) => { if (unidadesCuantias[i] !== undefined) poner(ref, unidadesCuantias[i]); });
   // Terreno según el evaluador: por ahora el de la tasación.
   poner('AA381', aNumero(tablas.economico?.terreno_tasacion_uf) ?? '');
   const plantas = Array.isArray(resultado?.imagenes?.plantas) ? resultado.imagenes.plantas : [];

@@ -39,6 +39,8 @@ export const APP_MODULES = [
   { id: 'estudio-mercado', title: 'Estudio de mercado', desc: 'Defensa de tasación: mercado por tipología, plano y comparables' },
   // Informes técnicos del banco (IT de ITAU) a partir de la carpeta de antecedentes del proyecto.
   { id: 'informes-tecnicos', title: 'Informes técnicos', desc: 'IT del banco a partir de los antecedentes del proyecto' },
+  // Escáner: fotos de documentos con el teléfono → PDF tipo escaneado (reuniones del banco).
+  { id: 'escaner', title: 'Escáner', desc: 'Fotos de documentos → PDF escaneado' },
 ];
 
 const CACHE_KEY = 'control-permissions-cache-v1';

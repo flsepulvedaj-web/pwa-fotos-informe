@@ -1,7 +1,7 @@
 import { uuid } from './utils.js';
 
 const DB_NAME = 'fotos-informe-db';
-const DB_VERSION = 14;
+const DB_VERSION = 15;
 
 // IndexedDB no permite `null`/`undefined` como clave de índice: los registros
 // con ese valor simplemente no se indexan. Usamos '' como id de la carpeta
@@ -211,6 +211,12 @@ function openDB() {
       if (!db.objectStoreNames.contains('informeTecnicoArchivos')) {
         const archivos = db.createObjectStore('informeTecnicoArchivos', { keyPath: 'id' });
         archivos.createIndex('by_informeId', 'informeId', { unique: false });
+      }
+
+      // Escáner de documentos (Banco, v15): cada escaneo con sus páginas
+      // (foto original + página procesada, como blobs).
+      if (!db.objectStoreNames.contains('escaneos')) {
+        db.createObjectStore('escaneos', { keyPath: 'id' });
       }
     };
 
@@ -1732,5 +1738,41 @@ export async function deleteInformeTecnicoArchivo(id) {
 export async function deleteInformeTecnico(id) {
   for (const a of await getInformeTecnicoArchivos(id)) await deleteInformeTecnicoArchivo(a.id);
   const store = await tx('informesTecnicos', 'readwrite');
+  await wrap(store.delete(id));
+}
+
+// ---------- Escáner de documentos (Banco) ----------
+// Cada escaneo: { id, nombre, createdAt, updatedAt, paginas: [{ id, original, blob, ancho, alto, esquinas, filtro, giro }] }
+
+export async function createEscaneo(nombre) {
+  const store = await tx('escaneos', 'readwrite');
+  const now = Date.now();
+  const escaneo = { id: uuid(), nombre, createdAt: now, updatedAt: now, paginas: [] };
+  await wrap(store.put(escaneo));
+  return escaneo;
+}
+
+export async function getEscaneo(id) {
+  const store = await tx('escaneos', 'readonly');
+  return wrap(store.get(id));
+}
+
+export async function getAllEscaneos() {
+  const store = await tx('escaneos', 'readonly');
+  const all = await wrap(store.getAll());
+  return all.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function updateEscaneo(id, changes) {
+  const store = await tx('escaneos', 'readwrite');
+  const escaneo = await wrap(store.get(id));
+  if (!escaneo) return null;
+  Object.assign(escaneo, changes, { updatedAt: Date.now() });
+  await wrap(store.put(escaneo));
+  return escaneo;
+}
+
+export async function deleteEscaneo(id) {
+  const store = await tx('escaneos', 'readwrite');
   await wrap(store.delete(id));
 }

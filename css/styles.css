@@ -3660,3 +3660,39 @@ button {
 .it-modelo { border: 1px solid var(--border, #ddd); border-radius: 8px; padding: 6px 10px 8px; margin: 0 0 10px; font-size: 0.9rem; }
 .it-modelo legend { font-weight: 600; padding: 0 4px; }
 .it-modelo label { display: block; margin: 4px 0; cursor: pointer; }
+
+/* ---- Escáner de documentos (Banco) ---- */
+.esc-boton-grande { width: 100%; padding: 14px; font-size: 1.05rem; }
+.esc-tarjeta { display: flex; align-items: center; gap: 12px; text-align: left; }
+.esc-mini { width: 44px; height: 58px; object-fit: cover; border-radius: 4px; border: 1px solid var(--color-border); background: #fff; flex: none; display: flex; align-items: center; justify-content: center; font-size: 1.4rem; }
+.esc-acciones { display: flex; gap: 8px; flex-wrap: wrap; }
+.esc-acciones .btn { flex: 1; min-width: 140px; }
+.esc-paginas { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin: 12px 0; }
+.esc-pagina { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; }
+.esc-pagina-img { display: block; width: 100%; padding: 0; border: 0; background: #fff; cursor: pointer; }
+.esc-pagina-img img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: contain; }
+.esc-pagina-pie { display: flex; align-items: center; justify-content: space-between; padding: 2px 6px; font-weight: 600; }
+.esc-pagina-pie .icon-btn { font-size: 0.95rem; padding: 4px 6px; }
+.esc-pagina-pie .icon-btn:disabled { opacity: 0.3; }
+.esc-pdf { display: flex; gap: 8px; flex-wrap: wrap; }
+.esc-pdf .btn { flex: 1; min-width: 140px; }
+
+.esc-editor { position: fixed; inset: 0; z-index: 2000; background: #111; color: #fff; display: flex; flex-direction: column;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); touch-action: none; }
+.esc-editor-barra { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; }
+.esc-editor-barra span { font-weight: 600; }
+.esc-editor-zona { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.esc-editor-lienzo { position: relative; }
+.esc-editor-lienzo img { width: 100%; height: 100%; display: block; user-select: none; -webkit-user-select: none; pointer-events: none; }
+.esc-editor-lienzo svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.esc-editor-lienzo polygon { fill: rgba(242, 169, 59, 0.18); stroke: #f2a93b; stroke-width: 0.006; vector-effect: non-scaling-stroke; stroke-width: 2px; }
+.esc-esquina { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; border: 3px solid #f2a93b;
+  background: rgba(255, 255, 255, 0.35); touch-action: none; cursor: grab; }
+.esc-esquina.moviendo { width: 46px; height: 46px; margin: -23px 0 0 -23px; background: rgba(242, 169, 59, 0.45); }
+.esc-editor-opciones { padding: 8px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.esc-filtros { display: flex; gap: 6px; overflow-x: auto; }
+.esc-filtro { flex: none; padding: 7px 12px; border-radius: 999px; border: 1px solid #555; background: #222; color: #ddd; font-size: 0.9rem; }
+.esc-filtro.activo { background: #f2a93b; border-color: #f2a93b; color: #111; font-weight: 600; }
+.esc-editor-botones { display: flex; gap: 8px; }
+.esc-editor-botones .btn { flex: 1; }
+.esc-editor-estado { margin: 0; text-align: center; color: #f2a93b; }

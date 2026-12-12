@@ -34,7 +34,7 @@ const PROYECTOS_ICON = `
 // módulos" (Banco / Proyectos) que agrupan los módulos con permiso propio
 // + placeholders "Próximamente" sin desarrollar todavía.
 const HUBS = [
-  { id: 'banco', route: '/banco', icon: '🏦', title: 'Banco', desc: 'Avance de obra, informes técnicos y research', modules: ['fotos'] },
+  { id: 'banco', route: '/banco', icon: '🏦', title: 'Banco', desc: 'Avance de obra, informes técnicos y research', modules: ['fotos', 'estudio-mercado', 'informes-tecnicos', 'escaner'] },
   { id: 'proyectos', route: '/proyectos', icon: PROYECTOS_ICON, title: 'Proyectos', desc: 'Protocolos, Control y zonificación', modules: ['protocolos', 'control', 'calidad'] },
 ];
 

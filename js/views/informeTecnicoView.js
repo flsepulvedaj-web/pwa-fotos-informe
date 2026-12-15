@@ -36,6 +36,7 @@ import {
 import { leerModeloIT, armarExcelIT, imagenPendienteNavegador, TEXTOS_IT } from '../informeTecnicoExcel.js';
 import { prepararDocumentos, pedirInformeIA, MODELOS_IT, costoLectura } from '../informeTecnicoIA.js';
 import { preparadorImagenes } from '../informeTecnicoImagenes.js';
+import { crearAdelanto } from './informeAdelantoView.js';
 import { fetchUFHoy } from '../tasacionUF.js';
 
 const tamano = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
@@ -248,6 +249,12 @@ export async function renderInformeTecnicoView(container, id) {
   let errorLectura = '';
   let tipoLectura = localStorage.getItem('it-tipo-lectura') || 'economico';
 
+  const adelanto = crearAdelanto({
+    id, container, enPantalla: () => enPantalla(), pintar: () => pintar(),
+    informe: () => informe, guardado: (x) => { informe = x; }, archivos: () => archivos,
+    faltantes: () => revisarAntecedentes(archivos).faltanObligatorios.filter((i) => i.id !== 'solicitud').map((i) => i.pedir),
+  });
+
   const opcionesTipo = (actual) =>
     [...DOC_TIPOS, TIPO_OTRO].map((t) => `<option value="${t.id}"${t.id === actual ? ' selected' : ''}>${escapeHTML(t.nombre)}</option>`).join('');
 
@@ -318,6 +325,8 @@ export async function renderInformeTecnicoView(container, id) {
           </ul>
         </section>
 
+        ${adelanto.html()}
+
         <section class="qc-card">
           <h3>Armar el IT con Vizor</h3>
           ${!modelo ? htmlModelo(null) : `
@@ -339,6 +348,7 @@ export async function renderInformeTecnicoView(container, id) {
 
     container.querySelector('#btn-back').addEventListener('click', () => navigate('/banco/informes-tecnicos'));
     activarSubidaModelo(container, async () => { modelo = await obtenerModelo(); pintar(); });
+    adelanto.activar();
     container.querySelector('#btn-leer')?.addEventListener('click', leerDocumentos);
     container.querySelectorAll('input[name="it-modelo"]').forEach((r) => r.addEventListener('change', () => {
       tipoLectura = r.value;

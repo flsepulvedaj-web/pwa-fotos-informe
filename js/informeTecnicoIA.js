@@ -39,6 +39,12 @@ export const MODELOS_IT = {
 
 /** Costo aproximado en US$ de una lectura, según los tokens que informó la IA. */
 export function costoLectura(modeloId, uso) {
+  const base = costoTokens(modeloId, uso);
+  // Cada búsqueda en internet que hace la IA cuesta US$ 0,01.
+  return base === null ? null : base + (uso.server_tool_use?.web_search_requests || 0) * 0.01;
+}
+
+function costoTokens(modeloId, uso) {
   if (!uso) return null;
   const entrada = (uso.input_tokens || 0) + (uso.cache_creation_input_tokens || 0) + (uso.cache_read_input_tokens || 0);
   const salida = uso.output_tokens || 0;
@@ -70,15 +76,15 @@ Reglas:
 - "faltantes": documentos o datos que hay que pedir a la inmobiliaria para completar el IT (qué falta y para qué se necesita). "dudas": datos que pusiste pero que el evaluador debe verificar.`;
 
 const T = { type: 'string' };
-const objeto = (campos) => ({ type: 'object', additionalProperties: false, required: campos, properties: Object.fromEntries(campos.map((c) => [c, T])) });
-const lista = (campos) => ({ type: 'array', items: objeto(campos) });
+export const objeto = (campos) => ({ type: 'object', additionalProperties: false, required: campos, properties: Object.fromEntries(campos.map((c) => [c, T])) });
+export const lista = (campos) => ({ type: 'array', items: objeto(campos) });
 const TEXTOS_CLAVES = ['descripcion_proyecto', 'descripcion_sector', 'obs_mix_precios', 'obs_superficies', 'obs_cuantias', 'obs_costos_comparativos',
   'eett_obra_gruesa', 'eett_terminaciones', 'eett_instalaciones', 'eett_obras_exteriores', 'eett_urbanizacion', 'eett_observaciones',
   'obs_cronograma', 'obs_costos'];
 // Los comentarios del evaluador (terreno, proyecto, CDC, costo indirecto, precio de venta, rentabilidad,
 // sensibilización) y la conclusión NO se escriben aquí: dependen del cuadro comparativo de costos y del
 // análisis del evaluador, que se hacen después.
-const conCampos = (props) => ({ type: 'object', additionalProperties: false, required: Object.keys(props), properties: props });
+export const conCampos = (props) => ({ type: 'object', additionalProperties: false, required: Object.keys(props), properties: props });
 
 /** Ejemplo vacío de la estructura (para las instrucciones): textos "" y listas con un elemento de muestra. */
 function esqueleto(s) {
@@ -136,9 +142,6 @@ const IT_SCHEMA = conCampos({
   faltantes: lista(['que', 'para_que']),
   dudas: { type: 'array', items: T },
 });
-
-const IT_FORMATO = `Formato de la respuesta: responde SOLO con un objeto JSON válido (sin texto antes ni después y sin \`\`\`), con exactamente estas claves. Todos los valores son textos (usa "" si no hay dato); las listas pueden tener cero o más elementos con los mismos campos del ejemplo:
-${JSON.stringify(esqueleto(IT_SCHEMA))}`;
 
 const ext = (nombre) => (/\.([a-z0-9]+)$/i.exec(nombre || '') || [])[1]?.toLowerCase() || '';
 
@@ -284,7 +287,7 @@ function armarContenido({ informe, documentos, omitidos, ejemplos, faltanEnCarpe
 }
 
 /** Lee el streaming de la IA (SSE de Anthropic) y devuelve el texto completo de la respuesta. */
-async function leerStreaming(res, alAvanzar) {
+async function leerStreaming(res, alAvanzar, escribiendo = 'Vizor está escribiendo el informe…') {
   const lector = res.body.getReader();
   const dec = new TextDecoder();
   let buffer = '';
@@ -292,6 +295,7 @@ async function leerStreaming(res, alAvanzar) {
   let motivoFin = null;
   let modelo = '';
   let uso = null;
+  const bloques = [];
   const procesar = (evento) => {
     const linea = evento.split('\n').find((l) => l.startsWith('data:'));
     if (!linea) return;
@@ -300,7 +304,17 @@ async function leerStreaming(res, alAvanzar) {
     if (d.type === 'message_start') { modelo = d.message?.model || ''; uso = d.message?.usage || null; }
     if (d.type === 'content_block_delta' && d.delta?.type === 'text_delta') {
       texto += d.delta.text;
-      alAvanzar(`Vizor está escribiendo el informe… (${Math.round(texto.length / 1000)} mil caracteres)`);
+      alAvanzar(`${escribiendo} (${Math.round(texto.length / 1000)} mil caracteres)`);
+    }
+    if (d.type === 'content_block_start') {
+      bloques[d.index] = { ...d.content_block };
+      if (d.content_block?.type === 'server_tool_use') alAvanzar('Vizor está buscando en internet…');
+    }
+    if (d.type === 'content_block_delta' && bloques[d.index]) acumularBloque(bloques[d.index], d.delta);
+    if (d.type === 'content_block_stop' && bloques[d.index]?.jsonParcial !== undefined) {
+      const b = bloques[d.index];
+      try { b.input = JSON.parse(b.jsonParcial || '{}'); } catch { b.input = {}; }
+      delete b.jsonParcial;
     }
     if (d.type === 'message_delta') {
       motivoFin = d.delta?.stop_reason || motivoFin;
@@ -324,8 +338,81 @@ async function leerStreaming(res, alAvanzar) {
     const salida = uso?.output_tokens ? ` (escribió ${Math.round(uso.output_tokens / 1000)} mil tokens)` : '';
     throw new Error(`La respuesta de la IA quedó demasiado larga y se cortó${salida}.`);
   }
-  if (!texto) throw new Error('La IA no devolvió nada. Prueba de nuevo.');
-  return { texto, modelo, uso };
+  if (!texto && motivoFin !== 'pause_turn') throw new Error('La IA no devolvió nada. Prueba de nuevo.');
+  return { texto, modelo, uso, motivoFin, bloques: bloques.filter(Boolean) };
+}
+
+/** Suma un pedazo del streaming a su bloque (texto, razonamiento, citas o datos de una búsqueda). */
+function acumularBloque(b, delta) {
+  if (delta?.type === 'text_delta') b.text = (b.text || '') + delta.text;
+  else if (delta?.type === 'thinking_delta') b.thinking = (b.thinking || '') + delta.thinking;
+  else if (delta?.type === 'signature_delta') b.signature = (b.signature || '') + delta.signature;
+  else if (delta?.type === 'citations_delta') b.citations = [...(b.citations || []), delta.citation];
+  else if (delta?.type === 'input_json_delta') b.jsonParcial = (b.jsonParcial || '') + delta.partial_json;
+}
+
+/**
+ * Manda un pedido a la IA (por la ruta /ia del Worker) y espera la respuesta completa.
+ * @param {object} cuerpo model, max_tokens y stream van primero: el Worker revisa ese orden.
+ */
+export async function pedirIA(cuerpo, alAvanzar = () => {}, { espera = 'Vizor está leyendo los documentos…', escribiendo } = {}) {
+  if (!navigator.onLine) throw new Error('Sin internet: esto lo hace la IA y necesita conexión.');
+  const token = await signIn();
+  const inicio = Date.now();
+  let recibiendo = false;
+  const reloj = setInterval(() => {
+    const seg = Math.round((Date.now() - inicio) / 1000);
+    alAvanzar(`${espera} (${Math.floor(seg / 60)}:${String(seg % 60).padStart(2, '0')}). Puede tardar varios minutos.`);
+  }, 1000);
+  try {
+    let res;
+    try {
+      res = await fetch(IT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(cuerpo),
+      });
+    } catch {
+      throw new Error('No se pudo conectar con la IA. Revisa la conexión y prueba de nuevo.');
+    }
+    if (!res.ok) throw new Error(await motivoDelError(res));
+    return await leerStreaming(res, (msg) => {
+      if (!recibiendo) { clearInterval(reloj); recibiendo = true; }
+      alAvanzar(msg);
+    }, escribiendo);
+  } finally {
+    clearInterval(reloj);
+  }
+}
+
+async function motivoDelError(res) {
+  if (res.status === 404) return 'Falta actualizar el código de la IA en Cloudflare (falta la ruta /ia). Pide que peguen el worker.js nuevo y aprieten Deploy.';
+  const cuerpo = await res.text().catch(() => '');
+  let motivo = cuerpo;
+  try {
+    const j = JSON.parse(cuerpo);
+    motivo = j.error || cuerpo;
+    // El Worker manda en "detalle" la respuesta de Anthropic: se agrega su mensaje para saber la causa.
+    let det = '';
+    try { det = JSON.parse(j.detalle).error?.message || ''; } catch { det = j.detalle || ''; }
+    if (det) motivo += ` Detalle: ${det}`;
+  } catch { /* no era JSON */ }
+  return motivo || `La IA no pudo responder (error ${res.status}).`;
+}
+
+/** Saca el objeto JSON de la respuesta y lo deja con la estructura del esquema. */
+export function leerJsonIA(texto, esquema) {
+  try {
+    return completarSegunEsquema(JSON.parse(texto.slice(texto.indexOf('{'), texto.lastIndexOf('}') + 1)), esquema);
+  } catch {
+    throw new Error('La respuesta de la IA llegó incompleta o con otro formato. Prueba de nuevo.');
+  }
+}
+
+/** Instrucción de formato para un esquema (se usa en vez del "format" estricto de la API). */
+export function formatoJson(esquema) {
+  return `Formato de la respuesta: responde SOLO con un objeto JSON válido (sin texto antes ni después y sin \`\`\`), con exactamente estas claves. Todos los valores son textos (usa "" si no hay dato); las listas pueden tener cero o más elementos con los mismos campos del ejemplo:
+${JSON.stringify(esqueleto(esquema))}`;
 }
 
 /**
@@ -334,72 +421,20 @@ async function leerStreaming(res, alAvanzar) {
  */
 export async function pedirInformeIA({ informe, documentos, omitidos, ejemplos, faltanEnCarpeta, tipo = 'completo' }, alAvanzar = () => {}) {
   const m = MODELOS_IT[tipo] || MODELOS_IT.completo;
-  if (!navigator.onLine) throw new Error('Sin internet: la lectura de documentos la hace la IA y necesita conexión.');
   if (!documentos.length) throw new Error('No hay documentos que Vizor pueda leer en esta carpeta.');
-  const token = await signIn();
   alAvanzar('Enviando los documentos…');
   const inicio = Date.now();
-  const reloj = setInterval(() => {
-    const seg = Math.round((Date.now() - inicio) / 1000);
-    alAvanzar(`Vizor está leyendo los documentos… (${Math.floor(seg / 60)}:${String(seg % 60).padStart(2, '0')}). Puede tardar varios minutos.`);
-  }, 1000);
-  let res;
-  try {
-    res = await fetch(IT_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      // El Worker revisa que el pedido empiece con modelo, max_tokens y stream (en ese orden).
-      body: JSON.stringify({
-        model: m.id,
-        max_tokens: m.maxTokens,
-        stream: true,
-        ...(m.fallbacks ? { fallbacks: 'default' } : {}),
-        system: `${IT_SYSTEM}
-
-${IT_FORMATO}`,
-        // Sin "format" estricto: el esquema del IT es demasiado grande para la gramática de la API.
-        // La estructura va en las instrucciones y la app completa lo que falte (completarSegunEsquema).
-        output_config: { effort: m.effort },
-        messages: [{ role: 'user', content: armarContenido({ informe, documentos, omitidos, ejemplos, faltanEnCarpeta }) }],
-      }),
-    });
-  } catch (err) {
-    clearInterval(reloj);
-    throw new Error('No se pudo conectar con la IA. Revisa la conexión y prueba de nuevo.');
-  }
-  if (!res.ok) {
-    clearInterval(reloj);
-    const cuerpo = await res.text().catch(() => '');
-    let motivo = cuerpo;
-    try {
-      const j = JSON.parse(cuerpo);
-      motivo = j.error || cuerpo;
-      // El Worker manda en "detalle" la respuesta de Anthropic: se agrega su mensaje para saber la causa.
-      let det = '';
-      try { det = JSON.parse(j.detalle).error?.message || ''; } catch { det = j.detalle || ''; }
-      if (det) motivo += ` Detalle: ${det}`;
-    } catch { /* no era JSON */ }
-    if (res.status === 404) throw new Error('Falta actualizar el código de la IA en Cloudflare (falta la ruta /ia). Pide que peguen el worker.js nuevo y aprieten Deploy.');
-    throw new Error(motivo || `La IA no pudo leer los documentos (error ${res.status}).`);
-  }
-  let respuesta;
-  try {
-    let escribiendo = false;
-    respuesta = await leerStreaming(res, (msg) => {
-      if (!escribiendo) { clearInterval(reloj); escribiendo = true; }
-      alAvanzar(msg);
-    });
-  } finally {
-    clearInterval(reloj);
-  }
-  let resultado;
-  try {
-    const t = respuesta.texto;
-    const a = t.indexOf('{');
-    const b = t.lastIndexOf('}');
-    resultado = completarSegunEsquema(JSON.parse(t.slice(a, b + 1)), IT_SCHEMA);
-  } catch {
-    throw new Error('La respuesta de la IA llegó incompleta o con otro formato. Prueba de nuevo.');
-  }
+  const respuesta = await pedirIA({
+    model: m.id,
+    max_tokens: m.maxTokens,
+    stream: true,
+    ...(m.fallbacks ? { fallbacks: 'default' } : {}),
+    // Sin "format" estricto: el esquema del IT es demasiado grande para la gramática de la API.
+    // La estructura va en las instrucciones y la app completa lo que falte (completarSegunEsquema).
+    system: `${IT_SYSTEM}\n\n${formatoJson(IT_SCHEMA)}`,
+    output_config: { effort: m.effort },
+    messages: [{ role: 'user', content: armarContenido({ informe, documentos, omitidos, ejemplos, faltanEnCarpeta }) }],
+  }, alAvanzar);
+  const resultado = leerJsonIA(respuesta.texto, IT_SCHEMA);
   return { resultado, modelo: respuesta.modelo, uso: respuesta.uso, segundos: Math.round((Date.now() - inicio) / 1000) };
 }

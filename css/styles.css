@@ -3696,3 +3696,13 @@ button {
 .esc-editor-botones { display: flex; gap: 8px; }
 .esc-editor-botones .btn { flex: 1; }
 .esc-editor-estado { margin: 0; text-align: center; color: #f2a93b; }
+.it-sector-campos { display: grid; gap: 8px; margin: 0 0 10px; }
+.it-sector-campos label { display: grid; gap: 4px; font-size: 0.9em; }
+.it-sector-campos input { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--color-border, #cfd5df); min-width: 0; }
+.it-tabla-marco { overflow-x: auto; margin: 8px 0; }
+.it-tabla { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 0.86em; }
+.it-tabla th, .it-tabla td { border: 1px solid var(--color-border, #e3e6ec); padding: 6px 8px; text-align: left; vertical-align: top; }
+.it-fila-ojo td:nth-child(2) { background: rgba(232, 178, 30, 0.16); }
+.it-puntos { list-style: none; padding: 0; }
+.it-puntos input { margin-right: 6px; }
+.it-sector-campos select { font: inherit; padding: 8px; border-radius: 8px; }

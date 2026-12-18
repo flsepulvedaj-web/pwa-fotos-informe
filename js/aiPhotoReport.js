@@ -262,9 +262,6 @@ export async function openAutoPhotoReportFlow(folder) {
     const picked = spreadPick(pool, takeCountFor(pool.length));
     rows.push({ name: g.label, available: pool.length, shown: picked.length, photos: picked.map((p) => ({ ...p, title: g.label, freeSlot: true })) });
   }
-  // Las carpetas con menos de 8 fotos van al final, para tener que rellenar
-  // lo menos posible.
-  rows.sort((a, b) => Number(a.shown % 8 !== 0) - Number(b.shown % 8 !== 0));
   for (const r of rows) folderPhotos.push(r.photos);
 
   let ultimoEstilo = null;
@@ -283,34 +280,11 @@ export async function openAutoPhotoReportFlow(folder) {
   try { localStorage.setItem('export-last-style', estilo); } catch { /* nada */ }
   if (folder.id && folder.reportStyle !== estilo) await updateFolder(folder.id, { reportStyle: estilo });
 
-  // Cada bloque (Fachada y cada carpeta) parte en una hoja nueva: el informe
-  // pone 8 fotos por hoja seguidas, así que a los bloques que no completan 8
-  // se les agregan casilleros en blanco. El último no necesita.
-  const blocks = [facadeShown, ...folderPhotos].filter((b) => b.length);
-  const spacerBlob = blocks.some((b, i) => i < blocks.length - 1 && b.length % 8) ? await makeBlankPhotoBlob() : null;
-  let spacerCount = 0;
-  const finalPhotos = [];
-  blocks.forEach((block, i) => {
-    finalPhotos.push(...block);
-    if (i === blocks.length - 1) return;
-    for (let pad = (8 - (block.length % 8)) % 8; pad > 0; pad--) {
-      finalPhotos.push({ id: `blank-${++spacerCount}`, blob: spacerBlob, title: '', note: '', createdAt: 0, freeSlot: true, blank: true });
-    }
-  });
+  // Las fotos van seguidas, sin casilleros en blanco: cada una lleva abajo el
+  // nombre de su carpeta, así que no hace falta que cada carpeta parta en hoja nueva.
+  const finalPhotos = [facadeShown, ...folderPhotos].flat();
 
   localStorage.setItem(LAST_FORMAT_KEY, 'libre');
   await openExportReviewScreen(finalPhotos, { name: folder.name, reportNumber: '', reportPeriod: '', reportStyle: estilo });
 }
 
-/** Imagen blanca 4:3 para rellenar casilleros vacíos de una hoja. */
-function makeBlankPhotoBlob() {
-  return new Promise((resolve) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 320;
-    canvas.height = 240;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    canvas.toBlob(resolve, 'image/jpeg', 0.8);
-  });
-}

@@ -148,15 +148,16 @@ export async function renderReunionView(container, obraId, reunionId) {
                <button type="button" class="btn btn-secondary" id="btn-grabar-micro" disabled>🎤 Grabar solo con el micrófono (presencial)</button>`}
         </div>
         <details class="reu-ayuda"${esTelefono() ? ' hidden' : ''}>
-          <summary>¿Cómo escucha la reunión de Teams?</summary>
+          <summary>¿Cómo escucha la reunión de Meet o Teams?</summary>
           <ol>
-            <li>Únete a la reunión en Teams como siempre.</li>
+            <li>Únete a la reunión como siempre.</li>
             <li>Aquí toca <strong>Grabar reunión del PC</strong>. Chrome te mostrará una ventana para compartir.</li>
-            <li>Elige la pestaña <strong>"Toda la pantalla"</strong>, toca tu pantalla y activa abajo <strong>"Compartir también el audio del sistema"</strong>. Luego <strong>Compartir</strong>.</li>
+            <li><strong>Meet o Teams en Chrome:</strong> elige la pestaña de la reunión y deja marcado <strong>"Compartir también el audio de la pestaña"</strong>. Luego <strong>Compartir</strong>.</li>
+            <li><strong>App de Teams o Zoom:</strong> elige <strong>"Toda la pantalla"</strong> y activa <strong>"Compartir también el audio del sistema"</strong>.</li>
             <li>Listo: se graban las voces de Teams y tu micrófono. Nadie de la reunión ve tu pantalla; es solo entre Chrome y Vizor.</li>
             <li>No cierres la barrita de Chrome que dice "Compartiendo" hasta terminar.</li>
           </ol>
-          <p class="qc-hint">Si abres Teams en el navegador, elige esa <strong>pestaña</strong> y activa "Compartir audio de la pestaña".</p>
+          <p class="qc-hint">Si al compartir la pantalla se pone negra, usa la reunión en Chrome y elige su pestaña.</p>
         </details>
       </section>`;
   }

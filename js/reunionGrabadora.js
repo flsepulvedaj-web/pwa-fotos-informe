@@ -161,7 +161,12 @@ const fuentes = {
   microfono: () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }),
   pantalla: () =>
     navigator.mediaDevices.getDisplayMedia({
-      video: true,
+      // Vizor solo guarda el audio: se pide la imagen más chica y lenta posible y se
+      // corta apenas empieza (en algunos PC capturar la pantalla en grande dejaba
+      // todo en negro). La ventana de Chrome parte en "Pestaña": ahí se elige la de
+      // Meet o Teams web con "Compartir también el audio de la pestaña".
+      video: { displaySurface: 'browser', width: { max: 320 }, height: { max: 240 }, frameRate: { max: 1 } },
+      preferCurrentTab: false,
       // Sin procesar: es el audio de la reunión tal como suena.
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false },
       systemAudio: 'include',
@@ -206,9 +211,11 @@ export async function iniciarGrabacion(reunion, { modo = 'pc', soloMicrofono = f
       return {
         ok: false,
         motivo: 'sin-audio-sistema',
-        mensaje: 'No llegó el audio de la reunión: hay que elegir "Toda la pantalla" y activar "Compartir también el audio del sistema".',
+        mensaje: 'No llegó el audio de la reunión: elige la pestaña de la reunión y deja marcado "Compartir también el audio de la pestaña" (o "Toda la pantalla" con "Compartir también el audio del sistema" si usas la app de Teams o Zoom).',
       };
     }
+    // Solo se necesita el audio: la imagen se corta altiro.
+    pantalla.getVideoTracks().forEach((t) => t.stop());
   }
 
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
